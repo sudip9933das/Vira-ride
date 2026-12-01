@@ -1,3 +1,4 @@
+// VIRA Ride settings (Live configuration)
 window.VIRA_CONFIG = {
   SUPABASE_URL: "https://zsfafhxhvymofdkkbfiw.supabase.co",
   SUPABASE_KEY: "sb_publishable_HWQdioj0D_2ezk2MNxy7QA_eJDYWbQD",
