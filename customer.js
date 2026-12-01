@@ -1,0 +1,413 @@
+/* কাস্টমার: ম্যাপ → পিকআপ/গন্তব্য → রাস্তার দূরত্ব → কনফার্ম → লাইভ ট্র্যাকিং */
+(function () {
+  'use strict';
+  const V = window.V, { api, ls, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, mapPoint, chip, trip, header, toast, modal, confirmBox, render, refresh } = V;
+  const RIDES_KEY = 'vira_rides_' + api.mode;
+  const read = (k, d) => { try { return JSON.parse(ls.get(k)) || d; } catch (e) { return d; } };
+  const myRides = () => read(RIDES_KEY, []);
+  const CUST_KEY = 'vira_customer_' + api.mode;
+  const cust = () => { const c = read(CUST_KEY, null); return c && c.name && c.token && /^[6-9]\d{9}$/.test(c.phone) ? c : null; };
+  const needCustAuth = () => V.APP === 'customer' && !cust();
+  const blank = () => ({ later: false, at: '', note: '', ref: '', pay: 'cash', more: false });
+  const T = S.trip = { pickup: null, drop: null, quote: null, field: 'drop', authTab: 'login', form: Object.assign({ name: '', phone: '', edit: false }, blank()),
+    results: null, query: '', searching: false, pin: null, gpsTried: false, me: null, track: null, list: false, phone: false };
+  const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
+  const pwField = (id, label, attrs) => `<label>${label}<div class="pwbox"><input id="${id}" data-keep type="password" ${attrs}><button type="button" class="pweye" data-act="toggle-pw" data-id="${id}" aria-label="পাসওয়ার্ড দেখুন">👁️</button></div></label>`;
+  function pwScore(pw) {
+    if (!pw) return [0, ''];
+    let s = 0;
+    if (pw.length >= 8) s++;
+    if (/[A-Za-z]/.test(pw) && /[0-9]/.test(pw)) s++;
+    if (pw.length >= 10 || /[^A-Za-z0-9]/.test(pw)) s++;
+    return s <= 1 ? [1, 'দুর্বল (অক্ষর + সংখ্যা সহ কমপক্ষে ৮ অক্ষর দিন)'] : s === 2 ? [2, 'মাঝারি (ভালো পাসওয়ার্ড)'] : [3, 'শক্তিশালী পাসওয়ার্ড'];
+  }
+  function viewCustomerAuth() {
+    const reg = T.authTab === 'register';
+    return { html: `<div class="page gate"><img class="glogo" src="logo.jpg" alt="VIRA Ride"><h1 class="center" style="margin-bottom:4px">VIRA Ride-এ স্বাগতম</h1><p class="hint center" style="margin-bottom:16px">রাইড বুক করতে আগে ${reg ? 'অ্যাকাউন্ট খুলুন' : 'লগইন করুন'}</p>
+      <div class="seg pad"><button type="button" data-act="cauth" data-id="login" class="${reg ? '' : 'on'}">লগইন</button><button type="button" data-act="cauth" data-id="register" class="${reg ? 'on' : ''}">নতুন অ্যাকাউন্ট</button></div>
+      <form class="card" data-form="${reg ? 'cregister' : 'clogin'}">
+        ${reg ? '<label>আপনার নাম<input id="c-name" data-keep required minlength="2" maxlength="60" autocomplete="name" placeholder="পুরো নাম লিখুন"></label>' : ''}
+        <label>মোবাইল নম্বর<input id="c-phone" data-keep required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" autocomplete="tel-national" placeholder="১০ সংখ্যার মোবাইল নম্বর"></label>
+        ${pwField('c-pass', reg ? 'শক্তিশালী পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)' : 'পাসওয়ার্ড', `required minlength="8" maxlength="72" autocomplete="${reg ? 'new-password' : 'current-password'}" placeholder="${reg ? 'অক্ষর ও সংখ্যা মিলিয়ে লিখুন' : 'আপনার পাসওয়ার্ড'}"`)}
+        ${reg ? `<div id="pw-meter" class="pwmeter"><i><u></u></i><small>অক্ষর ও সংখ্যা মিলিয়ে কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন</small></div>${pwField('c-pass2', 'পাসওয়ার্ড আবার লিখুন', 'required minlength="8" maxlength="72" autocomplete="new-password" placeholder="একই পাসওয়ার্ড আবার লিখুন"')}` : ''}
+        <button class="btn big">${reg ? 'অ্যাকাউন্ট খুলুন' : 'লগইন করুন'}</button>
+      </form>
+      ${V.DEMO ? '<button type="button" class="btn ghost big pad" data-act="demo-cust">ডেমো কাস্টমার হিসেবে ঢুকুন</button>' : ''}
+      <div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
+      <p class="hint center pad">নিরাপদ এনক্রিপ্টেড পাসওয়ার্ড ও ৫ বার ভুলে অটো-লক সুরক্ষা যুক্ত।</p></div>` };
+  }
+  const area = () => ({ lat: S.settings.center_lat, lng: S.settings.center_lng, radius: S.settings.radius_km });
+  const inArea = p => V.straightKm(center(), p) <= S.settings.radius_km;
+  const pt = (type, p) => ({ id: type, type, lat: p.lat, lng: p.lng });
+  const key = (a, b) => [a.lat, a.lng, b.lat, b.lng].map(n => n.toFixed(5)).join(',');
+
+  function remember(p) {
+    const list = read('vira_recent', []).filter(x => V.straightKm(x, p) > .05);
+    ls.set('vira_recent', JSON.stringify([{ name: p.name, sub: p.sub || '', lat: p.lat, lng: p.lng }].concat(list).slice(0, 5)));
+  }
+  function setPlace(field, p) {
+    T[field] = p; T.quote = null; T.query = ''; T.results = null;
+    if (field === 'drop') remember(p);
+  }
+  async function useGps(field, quiet) {
+    try {
+      if (!quiet) toast('অবস্থান খোঁজা হচ্ছে…');
+      const g = await V.locate(); T.me = g;
+      let p; try { p = await V.geo.reverse(g.lat, g.lng); } catch (e) { p = { name: 'আমার বর্তমান অবস্থান', sub: '', lat: g.lat, lng: g.lng }; }
+      if (quiet && T[field]) return false;
+      setPlace(field, p); return true;
+    } catch (e) { if (!quiet) toast(msg(e)); return false; }
+  }
+  let fromSearch = false; // ভাড়ার স্ক্রিনের আগে সার্চ স্ক্রিন আছে কিনা
+  const toQuote = () => { const viaPin = route() === 'pin'; fromSearch = true; go('quote', viaPin); };
+  function next() {
+    if (T.pickup && T.drop) return toQuote();
+    T.field = T.pickup ? 'drop' : 'pickup';
+    if (route() === 'search') { render(); const e = $('#q-' + T.field); if (e) e.focus(); }
+    else window.history.back(); // পিন স্ক্রিন থেকে সার্চে ফেরা
+  }
+  function resetTrip() { T.pickup = T.drop = T.quote = null; T.gpsTried = false; Object.assign(T.form, blank()); }
+  V.startPhone = () => { resetTrip(); T.phone = true; Object.assign(T.form, { name: '', phone: '', edit: false }); T.field = 'pickup'; go('search'); };
+  V.endPhone = () => {
+    if (!T.phone) return;
+    T.phone = false; resetTrip(); Object.assign(T.form, { name: '', phone: '', edit: false });
+  };
+  async function getQuote() {
+    const a = T.pickup, b = T.drop; if (!a || !b) return;
+    const k = key(a, b);
+    if (T.quote && T.quote.key === k && !T.quote.error) return;
+    const q = T.quote = { key: k, loading: true };
+    try { Object.assign(q, await V.geo.route(a, b), { loading: false }); }
+    catch (e) { Object.assign(q, { loading: false, error: msg(e) }); }
+    if (T.quote === q && route() === 'quote') render();
+  }
+
+  /* ---------- হোম ---------- */
+  const top = () => `<div class="float-top"><button class="fab" data-act="menu" aria-label="মেনু">${icon('menu')}</button><img class="brand" src="logo.jpg" alt="VIRA Ride"><a class="fab" href="${tel(S.settings.phone)}" aria-label="কল করুন">${icon('phone')}</a></div>`;
+  const placeRow = (p, i, kind, act) => `<button type="button" class="place" data-act="${act}" data-id="${kind}:${i}"><span class="pic">${icon(kind === 'recent' ? 'clock' : 'pin')}</span><span><b>${esc(p.name || p.n)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span>${T.pickup ? `<em>${kmText(V.straightKm(T.pickup, p))}</em>` : ''}</button>`;
+  const saved = () => (S.settings.places || []).map(p => ({ name: p.n, lat: p.lat, lng: p.lng, sub: '' }));
+  const activeRide = () => S.rides.find(b => OPEN.includes(b.status));
+
+  V.views.book = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    V.endPhone();
+    const p = T.pickup, a = activeRide();
+    const quick = saved().slice(0, 6);
+    const recent = read('vira_recent', []).map((p, i) => ({ p, i })).filter(x => !quick.some(s => V.straightKm(s, x.p) < .05)).slice(0, 3);
+    const markers = []; if (p) markers.push(pt('pickup', p)); else if (T.me) markers.push(pt('me', T.me));
+    return {
+      map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 16 : 14 },
+      html: `${top()}<section class="sheet"><button class="locate" data-act="locate" aria-label="আমার অবস্থান">${icon('target')}</button>
+        ${V.ads ? V.ads.tickerHtml() : ''}
+        ${a ? `<a class="live" href="#rides"><i></i><span><b>${headline(a)[0]}</b><small>${esc(a.drop_loc)}</small></span>দেখুন ›</a>` : ''}
+        <button class="where" data-act="where">${icon('search')}<span>কোথায় যাবেন?</span></button>
+        <button class="pickrow" data-act="edit" data-id="pickup"><i></i><span><small>পিকআপ</small><b>${p ? esc(p.name) : T.gpsTried === 'busy' ? 'অবস্থান খোঁজা হচ্ছে…' : 'পিকআপ বেছে নিন'}</b></span><em>বদলান</em></button>
+        ${p && !inArea(p) ? '<p class="warn">পিকআপ আমাদের সার্ভিস এলাকার বাইরে।</p>' : ''}
+        ${quick.length ? `<div class="chips">${quick.map((x, i) => `<button data-act="quick" data-id="saved:${i}">${icon('pin')}${esc(x.name)}</button>`).join('')}</div>` : ''}
+        ${recent.map(x => placeRow(x.p, x.i, 'recent', 'quick')).join('')}
+        ${V.ads ? V.ads.bannersHtml() : ''}
+        <div class="promo"><img src="hero.jpg" alt=""><div><b>Ride Smart. <em>Ride VIRA.</em></b><small>${S.settings.base_km} km পর্যন্ত ${money(S.settings.base_fare)}, তারপর ₹${esc(S.settings.per_km)}/km</small></div></div>
+      </section>`
+    };
+  };
+  V.enter.book = () => {
+    if (needCustAuth()) return;
+    if (V.ads) V.ads.load('customer').then(() => { if (route() === 'book') { render(); setTimeout(() => V.ads.showPopup(), 600); } });
+    V.endPhone();
+    if (!T.pickup && !T.gpsTried) {
+      T.gpsTried = 'busy';
+      useGps('pickup', true).then(() => { T.gpsTried = true; if (route() === 'book') render(); });
+    }
+  };
+
+  /* ---------- সার্চ ---------- */
+  function resultsHtml() {
+    const q = T.query.trim().toLowerCase();
+    const own = saved().map((p, i) => ({ p, i })).filter(x => !q || x.p.name.toLowerCase().includes(q));
+    const recent = q ? [] : read('vira_recent', []);
+    return `<button class="place" data-act="gps"><span class="pic y">${icon('target')}</span><span><b>বর্তমান অবস্থান</b></span></button>
+      <button class="place" data-act="onmap"><span class="pic y">${icon('map')}</span><span><b>ম্যাপে বেছে নিন</b><small>পিন সরিয়ে ঠিক জায়গা দিন</small></span></button>
+      ${own.length ? `<h4>জনপ্রিয় জায়গা</h4>${own.map(x => placeRow(x.p, x.i, 'saved', 'choose')).join('')}` : ''}
+      ${recent.length ? `<h4>সাম্প্রতিক</h4>${recent.map((p, i) => placeRow(p, i, 'recent', 'choose')).join('')}` : ''}
+      ${q.length >= 3 ? `<h4>ম্যাপের ফলাফল</h4>${T.searching ? '<p class="hint">খোঁজা হচ্ছে…</p>' : T.results === null ? '' : T.results.length ? T.results.map((p, i) => placeRow(p, i, 'found', 'choose')).join('') : '<p class="hint">কিছু পাওয়া যায়নি। "ম্যাপে বেছে নিন" ব্যবহার করুন।</p>'}` : q ? '<p class="hint">কমপক্ষে ৩টি অক্ষর লিখুন</p>' : ''}`;
+  }
+  const showResults = () => { const el = $('#results'); if (el) el.innerHTML = resultsHtml(); };
+  let searchT, seq = 0;
+  function typed(text) {
+    T.query = text; T[T.field] = null; T.quote = null;
+    clearTimeout(searchT); const n = ++seq, q = text.trim();
+    T.results = null; T.searching = q.length >= 3; showResults();
+    if (q.length < 3) return;
+    searchT = setTimeout(async () => {
+      let res = [];
+      try { res = await V.geo.search(q, area()); } catch (e) { toast(msg(e)); }
+      if (n !== seq) return;
+      T.results = res; T.searching = false; showResults();
+    }, 500);
+  }
+  V.views.search = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const box = (f, label) => `<label class="qbox ${f}"><i></i><input id="q-${f}" data-q="${f}" autocomplete="off" aria-label="${label}" placeholder="${label}" value="${esc(T.field === f && T.query ? T.query : T[f] ? T[f].name : '')}">${T[f] ? `<button type="button" data-act="clear" data-id="${f}" aria-label="মুছুন">✕</button>` : ''}</label>`;
+    return { html: `<div class="page">${header(T.phone ? 'ফোন বুকিং' : 'আপনার যাত্রা')}<div class="qwrap">${box('pickup', 'পিকআপ কোথা থেকে?')}${box('drop', 'কোথায় যাবেন?')}</div>
+      <div id="results">${resultsHtml()}</div>${T.pickup && T.drop ? '<button class="btn big pad" data-act="next">দূরত্ব ও ভাড়া দেখুন</button>' : ''}</div>` };
+  };
+  V.enter.search = () => { T.query = ''; T.results = null; T.searching = false; setTimeout(() => { const e = $('#q-' + T.field); if (e && !T[T.field]) e.focus(); }, 60); };
+
+  /* ---------- ম্যাপে পিন ---------- */
+  let pinT, pinSeq = 0;
+  function pinMoved(c) {
+    const P = T.pin; if (!P) return;
+    if (P.place && V.straightKm(P.place, c) < .008) return;
+    P.place = null; P.at = c; const n = ++pinSeq; clearTimeout(pinT);
+    const set = (a, b, ok) => { const x = $('#pinname'), y = $('#pinsub'), z = $('#pinok'); if (x) x.textContent = a; if (y) y.textContent = b; if (z) z.disabled = !ok; };
+    set('জায়গার নাম খোঁজা হচ্ছে…', '', false);
+    pinT = setTimeout(async () => {
+      let p; try { p = await V.geo.reverse(c.lat, c.lng); } catch (e) { p = { name: 'ম্যাপে বাছা জায়গা', sub: `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`, lat: c.lat, lng: c.lng }; }
+      if (n !== pinSeq || T.pin !== P) return;
+      P.place = p; set(p.name, p.sub, true);
+    }, 600);
+  }
+  V.openPin = (target) => {
+    const cur = target !== 'place' && T[target] || T.pickup || T.me || center();
+    T.pin = { target, start: { lat: cur.lat, lng: cur.lng }, id: Date.now(), place: null };
+    go('pin', target !== 'place' && route() === 'quote');
+  };
+  V.views.pin = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const P = T.pin; if (!P) { setTimeout(() => go('book', true)); return null; }
+    const title = P.target === 'pickup' ? 'পিকআপ পয়েন্ট ঠিক করুন' : P.target === 'drop' ? 'গন্তব্য ঠিক করুন' : 'নতুন জনপ্রিয় জায়গা';
+    return {
+      pin: P.target,
+      map: { markers: [], fit: [[P.start.lat, P.start.lng]], fitKey: 'pin:' + P.id, zoom: 17, onMove: pinMoved },
+      html: `<div class="float-top"><button class="fab" data-act="back" aria-label="পিছনে">${icon('back')}</button><span class="tip">ম্যাপ সরিয়ে পিন বসান</span><button class="fab" data-act="pingps" aria-label="আমার অবস্থান">${icon('target')}</button></div>
+        <div class="centerpin ${P.target}" aria-hidden="true"><b></b><i></i></div>
+        <section class="sheet"><h2>${title}</h2><div class="addr"><b id="pinname">${esc(P.place ? P.place.name : 'জায়গার নাম খোঁজা হচ্ছে…')}</b><small id="pinsub">${esc(P.place ? P.place.sub : '')}</small></div>
+        ${P.target === 'place' ? '<input id="pinlabel" data-keep maxlength="60" placeholder="জায়গার নাম, যেমন: বেলদা হাসপাতাল" aria-label="জায়গার নাম">' : ''}
+        <button class="btn big" id="pinok" data-act="pinok" ${P.place ? '' : 'disabled'}>এই জায়গা কনফার্ম করুন</button></section>`
+    };
+  };
+
+  /* ---------- দূরত্ব, ভাড়া ও কনফার্ম ---------- */
+  const dtLocal = ms => { const d = new Date(ms - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+  const field = (k, label, attrs) => `<label>${label}<input id="f-${k}" data-f="${k}" value="${esc(T.form[k])}" ${attrs || ''}></label>`;
+  const seg = (act, value, items) => `<div class="seg">${items.map(([v, l]) => `<button type="button" data-act="${act}" data-id="${v}" class="${value === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  V.views.quote = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const a = T.pickup, b = T.drop;
+    if (!a || !b) { setTimeout(() => go(V.APP_HOME, true)); return null; }
+    const q = T.quote || { loading: true }, f = T.form, s = S.settings;
+    const ready = q.km !== undefined && !q.loading && !q.error;
+    const problem = !inArea(a) ? V.ERR.outside_area : V.straightKm(a, b) < .05 ? V.ERR.same_place : ready && q.km > s.max_km ? `${s.max_km} km-এর বেশি দূরত্বের জন্য সরাসরি কল করুন।` : '';
+    const fare = ready ? fareFor(q.km) : 0;
+    let body;
+    if (problem) body = `<p class="warn">${problem}</p><div class="row"><button class="btn ghost" data-act="edit" data-id="drop">জায়গা বদলান</button><a class="btn" href="${tel(s.phone)}">কল করুন</a></div>`;
+    else if (q.error) body = `<p class="warn">${esc(q.error)}</p><div class="row"><button class="btn ghost" data-act="retry">আবার চেষ্টা</button><a class="btn" href="${tel(s.phone)}">ফোনে বুক করুন</a></div>`;
+    else if (!ready) body = '<div class="loading"><i></i><p>রাস্তা ধরে দূরত্ব বের করা হচ্ছে…</p></div>';
+    else body = `<div class="ridecard"><span class="bikeic">${icon('bike')}</span><span><b>VIRA বাইক</b><small><strong>${q.km} km</strong> · প্রায় ${q.mins} মিনিট</small></span><em>${money(fare)}</em></div>
+      <form data-form="book">
+      ${seg('later', f.later ? '1' : '0', [['0', 'এখনই'], ['1', 'পরে']])}${f.later ? field('at', 'কখন যাবেন?', `type="datetime-local" min="${dtLocal(Date.now())}" max="${dtLocal(Date.now() + 30 * 86400000)}" required`) : ''}
+      ${seg('pay', f.pay, [['cash', 'ক্যাশ'], ['upi', 'UPI']])}
+      <button type="button" class="link" data-act="more">${f.more ? '− কম দেখান' : '+ নোট / রেফার কোড'}</button>
+      ${f.more ? field('note', 'রাইডারের জন্য নোট', 'maxlength="300" placeholder="ল্যান্ডমার্ক, লাগেজ…"') + field('ref', 'রেফার করা বন্ধুর নম্বর', 'inputmode="numeric" maxlength="10"') : ''}
+      ${T.phone ? `<div class="two">${field('name', 'কাস্টমারের নাম', 'required maxlength="60" autocomplete="name"')}${field('phone', 'মোবাইল নম্বর', 'required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" autocomplete="tel-national"')}</div>` : ''}
+      <button class="btn big confirm">${T.phone ? 'বুকিং যোগ করুন' : 'বুকিং কনফার্ম করুন'} · ${money(fare)}</button></form>
+      <p class="hint center">ওয়েটিং চার্জ আলাদা হতে পারে</p>`;
+    return {
+      map: { markers: [pt('pickup', a), pt('drop', b)], path: ready ? q.path : null, fit: (ready ? q.path : []).concat([[a.lat, a.lng], [b.lat, b.lng]]), fitKey: 'quote:' + key(a, b) + ready },
+      html: `<div class="float-top"><button class="fab" data-act="back" aria-label="পিছনে">${icon('back')}</button></div>
+        <section class="sheet tall">${trip({ pickup: a.name, drop_loc: b.name }, 'edit')}${body}</section>`
+    };
+  };
+  V.enter.quote = () => { setTimeout(getQuote); };
+
+  V.forms.clogin = async () => {
+    const u = await api.rpc('customer', 'customer_login', { p_phone: val('c-phone'), p_password: document.getElementById('c-pass').value });
+    if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login');
+    ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token })); toast('স্বাগতম, ' + u.name + '!'); V.enter.book(); render();
+  };
+  V.forms.cregister = async () => {
+    const pw = document.getElementById('c-pass').value, pw2 = document.getElementById('c-pass2').value;
+    if (pw !== pw2) throw new Error('pass_mismatch');
+    const u = await api.rpc('customer', 'customer_register', { p_name: val('c-name'), p_phone: val('c-phone'), p_password: pw });
+    ls.set(CUST_KEY, JSON.stringify(u)); toast('অ্যাকাউন্ট তৈরি হয়েছে!'); V.enter.book(); render();
+  };
+  V.forms.chpass = async () => {
+    const u = cust(); if (!u) return;
+    const oldPw = document.getElementById('cp-old').value, newPw = document.getElementById('cp-new').value, newPw2 = document.getElementById('cp-new2').value;
+    if (newPw !== newPw2) throw new Error('pass_mismatch');
+    const out = await api.rpc('customer', 'customer_change_password', { p_phone: u.phone, p_token: u.token, p_old: oldPw, p_new: newPw });
+    ls.set(CUST_KEY, JSON.stringify(out));
+    ['cp-old', 'cp-new', 'cp-new2'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    toast('পাসওয়ার্ড বদলানো হয়েছে!');
+  };
+  V.forms.book = async () => {
+    const a = T.pickup, b = T.drop, q = T.quote, f = T.form, phone = T.phone, u = phone ? null : cust();
+    if (!phone && !u) { render(); return; }
+    if (!q || q.km === undefined || q.key !== key(a, b)) return;
+    const cname = phone ? f.name.trim() : u.name, cphone = phone ? f.phone.trim() : u.phone;
+    const args = { p_name: cname, p_phone: cphone, p_pickup: a.name.slice(0, 200), p_drop: b.name.slice(0, 200), p_km: q.km, p_mins: q.mins,
+      p_lat: a.lat, p_lng: a.lng, p_dlat: b.lat, p_dlng: b.lng, p_when: f.later && f.at ? new Date(f.at).toISOString() : null,
+      p_note: f.note.trim() || null, p_ref: f.ref.trim() || null, p_pay: f.pay };
+    const out = await api.rpc(phone ? 'admin' : 'customer', 'create_booking', args);
+    const path = q.path.filter((_, i, l) => i % Math.ceil(l.length / 200) === 0 || i === l.length - 1);
+    if (phone) {
+      V.endPhone(); S.adminVer = null; S.adminTab = 'bookings'; S.filter = 'live';
+      toast('বুকিং যোগ হলো · ' + out.code); go('admin', true); return;
+    }
+    resetTrip();
+    ls.set(RIDES_KEY, JSON.stringify([{ id: out.id, token: out.token, path }].concat(myRides()).slice(0, 20)));
+    T.track = out.id; T.list = false; S.rides = [];
+    S.pending = `<div class="center"><div class="tick">✓</div><h3>বুকিং কনফার্ম হয়েছে</h3><p>${esc(out.code)} · ${args.p_km} km · <b>${money(out.fare)}</b></p></div>
+      <a class="btn wa big" ${ext} data-act="close" href="${wa(S.settings.phone, `নতুন বুকিং ${out.code}\nনাম: ${args.p_name}\nমোবাইল: ${args.p_phone}\nপিকআপ: ${args.p_pickup}\n${mapPoint(a.lat, a.lng)}\nগন্তব্য: ${args.p_drop}\n${mapPoint(b.lat, b.lng)}\n${args.p_km} km | ${money(out.fare)}\nসময়: ${args.p_when ? when(args.p_when) : 'এখনই'}`)}">${icon('chat')} WhatsApp-এও জানান</a><button class="btn ghost big" data-act="close">রাইড ট্র্যাক করুন</button>`;
+    go('rides', true);
+  };
+
+  /* ---------- রাইড ট্র্যাকিং ---------- */
+  V.polls.rides = { ms: 5000, run: async () => {
+    const mine = myRides().slice(0, 8), old = Object.fromEntries(S.rides.map(b => [b.id, b]));
+    const got = await Promise.all(mine.map(m => {
+      const o = old[m.id];
+      if (o && (o.status === 'cancelled' || (o.status === 'completed' && o.rating))) return o;
+      return api.rpc('customer', 'track_booking', { p_id: m.id, p_token: m.token });
+    }));
+    S.rides = got.filter(Boolean);
+    if (mine.length && !S.rides.length) ls.set(RIDES_KEY, '[]');
+  } };
+  V.polls.book = { ms: 15000, run: async () => { if (myRides().length) await V.polls.rides.run(); } };
+
+  function riderBox(b) {
+    const r = b.rider; if (!r) return '';
+    return `<div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)}</b><span class="plate">${esc(r.vehicle_no)}</span></div>
+      ${r.phone ? `<a class="round" href="${tel(r.phone)}" aria-label="রাইডারকে কল">${icon('phone')}</a><a class="round g" ${ext} href="${wa('', `আমি VIRA Ride-এ যাচ্ছি (${b.code})\nরাইডার: ${r.name}, ${r.vehicle_no}\n${b.pickup} → ${b.drop_loc}`)}" aria-label="যাত্রার তথ্য শেয়ার">${icon('go')}</a>` : ''}</div>`;
+  }
+  function headline(b) {
+    const r = b.rider || {}, has = r.lat != null;
+    const age = has ? Math.floor((Date.now() - new Date(r.loc_at)) / 60000) : 0;
+    const far = to => { if (!has) return 'রাইডারের লাইভ অবস্থান এখনো পাওয়া যায়নি'; if (age >= 2) return `রাইডারের শেষ অবস্থান ${age} মিনিট আগের`; const dst = to === 'আপনার থেকে' ? { lat: b.pickup_lat, lng: b.pickup_lng } : { lat: b.drop_lat, lng: b.drop_lng }; return dst.lat != null && dst.lng != null ? `${to} প্রায় ${kmText(V.straightKm(r, dst))} (সোজা দূরত্ব)` : 'রাইডারের লাইভ অবস্থান চালু আছে'; };
+    if (b.status === 'accepted') return b.arrived_at ? ['রাইডার পৌঁছে গেছেন', 'যাচাই করে OTP বলুন'] : ['রাইডার আসছেন', far('আপনার থেকে')];
+    if (b.status === 'started') return ['রাইড চলছে', far('গন্তব্য')];
+    return ['রাইডার খোঁজা হচ্ছে', 'বুকিং পাওয়া গেছে, আপনার জন্য রাইডার ঠিক করা হচ্ছে'];
+  }
+  function history() {
+    return S.rides.map(b => `<article class="card"><div class="head"><span><b>${esc(b.code)}</b><small>${when(b.created_at)}</small></span>${chip(b.status, b.status === 'new' ? 'রাইডার খোঁজা হচ্ছে' : '')}</div>${trip(b)}
+      <div class="meta"><span>${esc(b.km)} km</span><b>${money(b.fare)}</b>${OPEN.includes(b.status) ? `<button class="pill solid" data-act="track" data-id="${esc(b.id)}">ট্র্যাক করুন</button>` : ''}</div>
+      ${b.status === 'completed' ? `<div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-id="${esc(b.id)}" data-n="${n}" ${b.rating ? 'disabled' : ''} class="${b.rating >= n ? 'on' : ''}" aria-label="${n} star">★</button>`).join('')}</div>${b.rating ? '' : '<p class="hint center">রাইড কেমন লাগলো?</p>'}` : ''}</article>`).join('');
+  }
+  V.views.rides = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const b = !T.list && (S.rides.find(x => x.id === T.track && OPEN.includes(x.status)) || activeRide());
+    if (!b) {
+      const body = !myRides().length ? '<div class="empty"><img src="rider.jpg" alt=""><h2>এখনো কোনো রাইড নেই</h2><a class="btn" href="#book">প্রথম রাইড বুক করুন</a></div>'
+        : !S.rides.length ? `<div class="empty"><p>${S.error ? esc(S.error) : 'লোড হচ্ছে…'}</p></div>` : history() + '<a class="btn big pad" href="#book">নতুন রাইড</a>';
+      return { html: `<div class="page">${header('আমার রাইড', 'home')}${body}</div>` };
+    }
+    const local = myRides().find(m => m.id === b.id) || {}, r = b.rider || {};
+    const A = { lat: b.pickup_lat, lng: b.pickup_lng }, B = { lat: b.drop_lat, lng: b.drop_lng };
+    const markers = [pt('pickup', A), pt('drop', B)];
+    const hasR = r.lat != null; if (hasR) markers.push(pt('rider', r));
+    const fit = hasR ? [[r.lat, r.lng], b.status === 'started' ? [B.lat, B.lng] : [A.lat, A.lng]] : (local.path || []).concat([[A.lat, A.lng], [B.lat, B.lng]]);
+    const [h, sub] = headline(b), searching = ['new', 'forwarded'].includes(b.status);
+    return {
+      map: { markers, path: local.path, fit, fitKey: `ride:${b.id}:${b.status}:${hasR}` },
+      html: `<div class="float-top"><button class="fab" data-act="home" aria-label="হোম">${icon('back')}</button><span></span><button class="pill solid" data-act="allrides">সব রাইড</button></div>
+        <section class="sheet tall"><div class="status ${searching ? 'searching' : ''}"><h2>${h}</h2><p>${sub}</p>${searching ? '<div class="bar"><i></i></div>' : ''}</div>
+        ${b.scheduled_at ? `<p class="hint">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}
+        ${riderBox(b)}
+        ${b.otp && b.status === 'accepted' ? `<div class="otp"><span>রাইড শুরুর OTP<small>রাইডার এলে তবেই বলুন</small></span><b>${esc(b.otp)}</b></div>` : ''}
+        ${trip(b)}<div class="meta"><span>${esc(b.code)}</span><span>${esc(b.km)} km</span><b>${money(b.fare)}</b><span>${b.pay_pref === 'upi' ? 'UPI' : 'ক্যাশ'}</span></div>
+        <a class="btn wa" ${ext} href="${wa(S.settings.phone, `VIRA Ride বুকিং ${b.code}\n${b.pickup} → ${b.drop_loc}\n${b.km} km | ${money(b.fare)}`)}">${icon('chat')} VIRA-কে WhatsApp</a>
+        <div class="row">${b.status !== 'started' ? `<button class="btn ghost" data-act="cancel-ask" data-id="${esc(b.id)}">বাতিল করুন</button>` : ''}<button class="btn danger" data-act="sos">${icon('alert')} SOS</button></div></section>`
+    };
+  };
+
+  /* ---------- তথ্য পেজ ---------- */
+  const page = (title, body) => ({ html: `<div class="page">${header(title, 'home')}${body}</div>` });
+  V.views.fare = () => {
+    const s = S.settings, kms = [3, 4, 5, 6, 8, 10, 15, 20, 25, 30].filter(k => k > s.base_km && k <= s.max_km);
+    return page('ভাড়ার তালিকা', `<div class="fares"><div><span>${s.base_km} km পর্যন্ত</span><b>${money(s.base_fare)}</b><small>সর্বনিম্ন ভাড়া</small></div><div><span>${s.base_km} km-এর বেশি</span><b>₹${esc(s.per_km)}/km</b><small>মোট দূরত্ব × ₹${esc(s.per_km)}</small></div></div>
+      <table><thead><tr><th>দূরত্ব</th><th>ভাড়া</th></tr></thead><tbody><tr><td>${s.base_km} km পর্যন্ত</td><td>${money(s.base_fare)}</td></tr>${kms.map(k => `<tr><td>${k} km</td><td>${money(fareFor(k))}</td></tr>`).join('')}</tbody></table>
+      <p class="hint pad">দূরত্ব ম্যাপের রাস্তা ধরে হিসাব হয়। ওয়েটিং চার্জ লাগতে পারে। লম্বা বা বিশেষ রাইডের জন্য সরাসরি যোগাযোগ করুন।</p>`);
+  };
+  const RULES = [['হেলমেট পরুন', 'রাইড চলার সময় সবসময় হেলমেট পরবেন।'], ['সঠিক তথ্য দিন', 'পিকআপ, গন্তব্য ও মোবাইল নম্বর ঠিক দিন।'], ['সময়ে থাকুন', 'পিকআপ পয়েন্টে তৈরি থাকুন।'], ['একজনই পিলিয়ন', 'একটি বাইকে একজন যাত্রী।'], ['রাইডার যাচাই করুন', 'নাম ও গাড়ির নম্বর মিলিয়ে নিন।'], ['নিয়ম মানুন', 'ট্রাফিক নিয়ম মানুন, বেপরোয়া চালানো নয়।'],
+    ['আরামদায়ক পোশাক', 'লম্বা ওড়না বা ঝুলন্ত ব্যাগ সামলে রাখুন।'], ['নেশা নয়', 'অ্যালকোহল বা ড্রাগ নিয়ে থাকলে রাইড বুক করবেন না।'], ['জিনিস সামলান', 'নিজের জিনিস নিজের কাছে রাখুন; হারালে আমরা দায়ী নই।'], ['ফোন চালু রাখুন', 'সাহায্যের জন্য ফোন অন রাখুন।'], ['সম্মান দিন', 'রাইডারের সাথে ভদ্র ব্যবহার করুন।'], ['সমস্যা জানান', 'কোনো সমস্যা হলে সাথে সাথে জানান।']];
+  V.views.safety = () => page('নিরাপত্তার নিয়ম', `<ol class="rules">${RULES.map((r, i) => `<li><span>${i + 1}</span><div><b>${r[0]}</b><p>${r[1]}</p></div></li>`).join('')}</ol><button class="btn danger big pad" data-act="sos">${icon('alert')} Emergency SOS</button>`);
+  V.views.settings = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const u = cust();
+    return page('ভাষা ও সেটিংস', `<div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
+      ${u ? `<div class="card"><h2 style="margin-bottom:10px">অ্যাকাউন্ট</h2><div class="person" style="margin-bottom:10px"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div><button class="btn danger big" data-act="cust-logout">লগআউট</button></div>
+      <form class="card" data-form="chpass"><h2 style="margin-bottom:10px">পাসওয়ার্ড বদলান</h2>
+        ${pwField('cp-old', 'পুরোনো পাসওয়ার্ড', 'required autocomplete="current-password"')}
+        ${pwField('cp-new', 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)', 'required minlength="8" maxlength="72" autocomplete="new-password" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"')}
+        ${pwField('cp-new2', 'নতুন পাসওয়ার্ড আবার লিখুন', 'required minlength="8" maxlength="72" autocomplete="new-password"')}
+        <button class="btn big">পাসওয়ার্ড আপডেট করুন</button></form>` : ''}`);
+  };
+  V.views.contact = () => {
+    const p = S.settings.phone;
+    return page('যোগাযোগ', `<a class="contact g" ${ext} href="${wa(p, 'নমস্কার VIRA Ride, আমার একটা প্রশ্ন আছে।')}">${icon('chat')}<span>WhatsApp-এ চ্যাট<b>${esc(p)}</b></span></a>
+      <a class="contact y" href="${tel(p)}">${icon('phone')}<span>এখনই কল করুন<b>${esc(p)}</b></span></a>
+      <div class="card"><p><b>সাপোর্ট:</b> 9:00 AM – 10:00 PM (প্রতিদিন)</p><p><b>সার্ভিস এলাকা:</b> বেলদা ও আশেপাশে ${esc(S.settings.radius_km)} km</p><p class="hint">বেলদা · নারায়ণগড় · কেশিয়াড়ি · দাঁতন · সবং · এগরা</p></div>
+      <img class="wide" src="rider.jpg" alt="VIRA Ride রাইডার">`);
+  };
+
+  Object.assign(V.act, {
+    menu: () => { const u = cust(); modal(`<img class="mlogo" src="logo.jpg" alt="VIRA Ride">${u ? `<div class="person" style="margin:6px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div>` : ''}${[['book', 'bike', 'রাইড বুক করুন'], ['rides', 'list', 'আমার রাইড'], ['fare', 'rupee', 'ভাড়ার তালিকা'], ['safety', 'shield', 'নিরাপত্তা'], ['contact', 'phone', 'যোগাযোগ'], ['settings', 'gear', 'সেটিংস']]
+      .map(([h, i, l]) => `<button class="mitem" data-act="open" data-id="${h}">${icon(i)}${l}</button>`).join('')}${u ? `<button class="mitem" style="color:var(--r)" data-act="cust-logout">${icon('user')}লগআউট</button>` : ''}<p class="hint">Your Ride, Our Responsibility.</p>`, 'drawer'); },
+    cauth: id => { T.authTab = id; render(); },
+    'toggle-pw': id => { const e = document.getElementById(id); if (e) e.type = e.type === 'password' ? 'text' : 'password'; },
+    'demo-cust': async () => { const u = await api.rpc('customer', 'customer_login', { p_phone: '9000000099', p_password: 'Demo1234' }); if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login'); ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token })); toast('ডেমো কাস্টমার লগইন হয়েছে'); V.enter.book(); render(); },
+    'cust-logout': () => { V.closeModal(); ls.del(CUST_KEY); resetTrip(); S.rides = []; go('book'); render(); toast('লগআউট হয়েছে'); },
+    open: id => { V.closeModal(); if (id === 'rides') T.list = false; go(id); },
+    home: () => go('book'),
+    locate: async () => { if (await useGps('pickup')) { V.map.refit(); render(); } },
+    where: () => { T.field = T.pickup ? 'drop' : 'pickup'; T.drop = null; T.quote = null; go('search'); },
+    edit: id => {
+      T.field = id; T[id] = null; T.quote = null;
+      if (route() === 'quote' && fromSearch) window.history.back(); else go('search', route() === 'quote');
+    },
+    quick: id => {
+      const [kind, i] = id.split(':'); const p = (kind === 'saved' ? saved() : read('vira_recent', []))[i];
+      setPlace('drop', p); if (T.pickup) { fromSearch = false; go('quote'); } else { T.field = 'pickup'; go('search'); }
+    },
+    choose: id => { const [kind, i] = id.split(':'); const p = (kind === 'saved' ? saved() : kind === 'recent' ? read('vira_recent', []) : T.results)[i]; if (p) { setPlace(T.field, p); next(); } },
+    clear: id => { T[id] = null; T.field = id; T.query = ''; T.results = null; T.quote = null; render(); const e = $('#q-' + id); e.value = ''; e.focus(); },
+    gps: async () => { const f = T.field; if (await useGps(f)) next(); },
+    onmap: () => V.openPin(T.field),
+    next: () => toQuote(),
+    pingps: async () => { toast('অবস্থান খোঁজা হচ্ছে…'); const g = await V.locate(); T.me = g; V.map.recenter(g, 17); },
+    pinok: async () => {
+      const P = T.pin; if (!P || !P.place) return;
+      if (P.target === 'place') return V.savePlace(P.place);
+      setPlace(P.target, P.place); T.pin = null; next();
+    },
+    retry: () => { T.quote = null; getQuote(); render(); },
+    later: id => { T.form.later = id === '1'; render(); },
+    pay: id => { T.form.pay = id; render(); },
+    more: () => { T.form.more = !T.form.more; render(); },
+    who: () => { T.form.edit = true; render(); },
+    track: id => { T.track = id; T.list = false; render(); },
+    allrides: () => { T.list = true; render(); window.scrollTo(0, 0); },
+    'cancel-ask': id => confirmBox('বুকিং বাতিল করবেন?', 'হ্যাঁ, বাতিল', 'cancel', id),
+    cancel: async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_cancel', { p_id: id, p_token: m.token }); V.closeModal(); toast(ok ? 'বুকিং বাতিল হয়েছে' : 'এখন আর বাতিল করা যাবে না'); await refresh(); },
+    rate: async (id, el) => { const m = myRides().find(x => x.id === id); if (!m) return; await api.rpc('customer', 'rate_booking', { p_id: id, p_token: m.token, p_stars: Number(el.dataset.n) }); toast('ধন্যবাদ!'); await refresh(); }
+  });
+
+  document.addEventListener('input', e => {
+    const f = e.target.dataset.f, q = e.target.dataset.q;
+    if (f) { T.form[f] = e.target.value; if (f === 'name' || f === 'phone') T.form.edit = true; } // লিখতে লিখতে ঘর যেন লুকিয়ে না যায়
+    if (q) { T.field = q; typed(e.target.value); }
+    if (e.target.id === 'c-pass') {
+      const m = $('#pw-meter'); if (m) {
+        const [s, lbl] = pwScore(e.target.value);
+        m.dataset.s = s;
+        const txt = lbl || 'অক্ষর ও সংখ্যা মিলিয়ে কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন';
+        m.querySelector('small').textContent = V.tr ? V.tr(txt) : txt;
+      }
+    }
+  });
+  document.addEventListener('focusin', e => {
+    const q = e.target.dataset && e.target.dataset.q;
+    if (q && T.field !== q) { T.field = q; const v = e.target.value.trim(); if (!T[q] && v) typed(v); else { T.query = ''; T.results = null; showResults(); } }
+  });
+  window.addEventListener('hashchange', () => { if (route() === 'rides' && T.list && !S.pending) T.list = false; });
+})();

@@ -1,0 +1,167 @@
+/* ম্যাপ: Leaflet + (Geoapify অথবা পরীক্ষামূলক OSM / Photon / OSRM) */
+(function () {
+  'use strict';
+  const V = window.V = window.V || {};
+  const KEY = (window.VIRA_CONFIG || {}).GEOAPIFY_KEY || '';
+  const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet';
+  const enc = encodeURIComponent;
+
+  V.straightKm = (a, b) => {
+    const r = Math.PI / 180, x = Math.sin((b.lat - a.lat) * r / 2), y = Math.sin((b.lng - a.lng) * r / 2);
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(x * x + Math.cos(a.lat * r) * Math.cos(b.lat * r) * y * y)));
+  };
+
+  async function getJSON(url) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      if (!r.ok) throw new Error(r.status === 429 ? 'map_busy' : r.status === 401 || r.status === 403 ? 'map_key' : 'map_net');
+      return await r.json();
+    } catch (e) {
+      throw /^map_/.test(e.message) ? e : new Error('map_net');
+    } finally { clearTimeout(t); }
+  }
+  const uniq = a => [...new Set(a.filter(Boolean))];
+
+  function gaPlace(r) { return { name: r.address_line1 || r.formatted || 'ম্যাপে বাছা জায়গা', sub: r.address_line2 || '', lat: r.lat, lng: r.lon }; }
+  function phPlace(f) {
+    const p = f.properties || {}, name = p.name || uniq([p.housenumber, p.street]).join(' ') || p.locality || p.district || p.city || p.county || 'ম্যাপে বাছা জায়গা';
+    return { name, sub: uniq([p.street, p.locality, p.district, p.city, p.county, p.state]).filter(x => x !== name).slice(0, 3).join(', '),
+      lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+  }
+
+  V.geo = {
+    trial: !KEY,
+    /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */
+    async search(q, area) {
+      const { lat, lng, radius } = area;
+      if (KEY) {
+        const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
+        return (j.results || []).map(gaPlace);
+      }
+      const dy = radius / 111, dx = radius / (111 * Math.cos(lat * Math.PI / 180));
+      const j = await getJSON(`https://photon.komoot.io/api/?q=${enc(q)}&lat=${lat}&lon=${lng}&limit=8&bbox=${(lng - dx).toFixed(4)},${(lat - dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat + dy).toFixed(4)}`);
+      return (j.features || []).map(phPlace);
+    },
+    /* ম্যাপের বিন্দু থেকে জায়গার নাম */
+    async reverse(lat, lng) {
+      let p;
+      if (KEY) {
+        const j = await getJSON(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&format=json&apiKey=${enc(KEY)}`);
+        p = j.results && j.results[0] && gaPlace(j.results[0]);
+      } else {
+        const j = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
+        p = j.features && j.features[0] && phPlace(j.features[0]);
+      }
+      // নাম কাছের জায়গার, কিন্তু অবস্থান ঠিক যেখানে pin
+      return { name: p ? p.name : 'ম্যাপে বাছা জায়গা', sub: p ? p.sub : `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
+    },
+    /* রাস্তা ধরে দূরত্ব */
+    async route(a, b) {
+      let meters, secs, path;
+      if (KEY) {
+        const j = await getJSON(`https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}|${b.lat},${b.lng}&mode=motorcycle&apiKey=${enc(KEY)}`);
+        const f = j.features && j.features[0];
+        if (!f) throw new Error('no_route');
+        meters = f.properties.distance; secs = f.properties.time;
+        const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.coordinates;
+        path = [].concat(...lines).map(c => [c[1], c[0]]);
+      } else {
+        const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`);
+        const r = j.code === 'Ok' && j.routes && j.routes[0];
+        if (!r) throw new Error('no_route');
+        meters = r.distance; secs = r.duration; path = r.geometry.coordinates.map(c => [c[1], c[0]]);
+      }
+      if (!(meters >= 0)) throw new Error('no_route');
+      return { km: Math.max(0.1, Math.round(meters / 100) / 10), mins: Math.max(1, Math.round(secs / 60)), path };
+    }
+  };
+
+  /* ---------- ম্যাপ view ---------- */
+  let loading, map, line, casing, fitKey, onMove, latest;
+  const marks = {};
+  function load() {
+    if (window.L) return Promise.resolve();
+    return loading || (loading = new Promise((ok, no) => {
+      let cssDone = false, jsDone = false;
+      const done = () => { if (cssDone && jsDone) ok(); };
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = LEAFLET + '.min.css';
+      css.onload = css.onerror = () => { cssDone = true; done(); };
+      document.head.appendChild(css);
+      const s = document.createElement('script'); s.src = LEAFLET + '.min.js';
+      s.onload = () => { jsDone = true; done(); };
+      s.onerror = () => { loading = null; s.remove(); css.remove(); no(new Error('map_net')); };
+      document.head.appendChild(s);
+    }));
+  }
+  const ICON = {
+    pickup: ['<i></i>', 22, 22, 11, 11], drop: ['<i></i>', 22, 22, 11, 11], me: ['<i></i>', 20, 20, 10, 10],
+    rider: ['<svg viewBox="0 0 24 24"><path d="M5 19a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm14 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM5 15.5 9 10h6l4 5.500M9 10l3 5.500h3M13.500 6.500H16l1.500 3.500"/></svg>', 40, 40, 20, 20]
+  };
+  function icon(m) {
+    const d = ICON[m.type];
+    return window.L.divIcon({ className: `mk mk-${m.type}${m.dim ? ' dim' : ''}`, html: d[0] + (m.label ? `<b>${String(m.label).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)}</b>` : ''), iconSize: [d[1], d[2]], iconAnchor: [d[3], d[4]] });
+  }
+  function ensure(center) {
+    return load().then(() => {
+      if (map) return;
+      const L = window.L;
+      map = L.map('map', { zoomControl: false, attributionControl: false }).setView([center.lat, center.lng], 14);
+      L.tileLayer(KEY ? `https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${enc(KEY)}` : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      L.control.attribution({ position: 'topright', prefix: false }).addAttribution(
+        (KEY ? 'Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Geoapify</a> | © <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' : '') +
+        '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>').addTo(map);
+      map.on('moveend', () => { if (onMove) { const c = map.getCenter(); onMove({ lat: c.lat, lng: c.lng }); } });
+    });
+  }
+
+  V.map = {
+    /* s = {center, markers:[{id,type,lat,lng,label}], path, fitKey, fit:[[lat,lng]], zoom, bottom, onMove} */
+    async show(s) {
+      latest = s;
+      const box = document.getElementById('maperr');
+      try { await ensure(s.center); } catch (e) { box.hidden = false; return; }
+      if (latest !== s) return;
+      box.hidden = true;
+      const L = window.L;
+      onMove = null;
+      map.invalidateSize();
+      const markers = (s.markers || []).filter(m => m.lat != null && m.lng != null);
+      const want = new Set(markers.map(m => m.id));
+      Object.keys(marks).forEach(id => { if (!want.has(id)) { marks[id].m.remove(); delete marks[id]; } });
+      markers.forEach(m => {
+        const sig = m.type + (m.label || '') + (m.dim ? 1 : 0), old = marks[m.id];
+        if (old && old.sig === sig) { old.m.setLatLng([m.lat, m.lng]); return; }
+        if (old) old.m.remove();
+        marks[m.id] = { sig, m: L.marker([m.lat, m.lng], { icon: icon(m), interactive: false, keyboard: false }).addTo(map) };
+      });
+      if (line) { line.remove(); casing.remove(); line = casing = null; }
+      if (s.path && s.path.length > 1) {
+        casing = L.polyline(s.path, { color: '#111214', weight: 8, opacity: .95 }).addTo(map);
+        line = L.polyline(s.path, { color: '#FFD400', weight: 4, opacity: 1 }).addTo(map);
+      }
+      const fresh = s.fitKey !== fitKey;
+      if (fresh) {
+        fitKey = s.fitKey;
+        const pts = (s.fit || []).filter(p => p[0] != null && p[1] != null);
+        if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [36, 96], paddingBottomRight: [36, (s.bottom || 0) + 32], maxZoom: 16, animate: false });
+        else {
+          const p = pts[0] || [s.center.lat, s.center.lng];
+          map.setView(p, s.zoom || 16, { animate: false });
+          if (s.bottom) map.panBy([0, s.bottom / 2], { animate: false });
+        }
+      }
+      onMove = s.onMove || null;
+      if (fresh && onMove) onMove(V.map.center()); // প্রথমবারের পিনের নাম
+    },
+    recenter(p, zoom) { if (map) map.setView([p.lat, p.lng], zoom || 17, { animate: false }); },
+    center() { if (!map) return null; const c = map.getCenter(); return { lat: c.lat, lng: c.lng }; },
+    refit() { fitKey = null; }
+  };
+
+  V.locate = () => new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error('gps'));
+    navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+      () => no(new Error('gps')), { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
+  });
+})();

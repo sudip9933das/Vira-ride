@@ -1,0 +1,266 @@
+/* VIRA Ride : মূল অংশ (state, render, router, alerts, live refresh) */
+(function () {
+  'use strict';
+  const V = window.V, api = window.viraApi, ls = window.viraLS, DEMO = api.mode === 'demo';
+  const $ = (s, el) => (el || document).querySelector(s);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+  const when = d => d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  const kmText = k => k < 1 ? Math.round(k * 1000) + ' m' : k.toFixed(1) + ' km';
+  const OPEN = ['new', 'forwarded', 'accepted', 'started'];
+  const APP = window.VIRA_APP || 'customer';
+  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'settings'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
+  const APP_HOME = { customer: 'book', rider: 'rider', admin: 'admin' }[APP] || 'book';
+  const ROUTES = APP_ROUTES[APP] || APP_ROUTES.customer;
+
+  const I = {
+    bike: 'M5 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm14 0a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM5 15l4-6h6l4 6M9 9l3 6h3M14 6h3l1 3',
+    list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', rupee: 'M7 5h11M7 9h11M8 5c7 0 7 9 0 9l7 6',
+    shield: 'M12 3 4 6v5c0 5 3.500 8.500 8 10 4.500-1.500 8-5 8-10V6l-8-3Zm-3.500 9 2.500 2.500 4.500-5',
+    phone: 'M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z',
+    users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10c0-4 3-6 7-6s7 2 7 6M16 3.500a4 4 0 0 1 0 7.500M18 15c2.500.600 4 2.500 4 6',
+    chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6',
+    user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9c0-4 3.500-6 8-6s8 2 8 6', chat: 'M4 5h16v11H9l-5 4V5Zm4 4h8M8 12h5',
+    pin: 'M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12Zm0-9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
+    bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 5h4', menu: 'M4 7h16M4 12h16M4 17h16', back: 'M15 5l-7 7 7 7',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5', target: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm0-4a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 2v3M12 19v3M2 12h3M19 12h3',
+    map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14M15 6v14', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-14v5l3 2', go: 'M4 11l16-7-7 16-2-7-7-2Z', alert: 'M12 4 2 21h20L12 4Zm0 6v5m0 3h.01'
+  };
+  const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+
+  const ERR = {
+    bad_name: 'নাম ঠিক করে লিখুন', bad_phone: '১০ সংখ্যার সঠিক মোবাইল নম্বর দিন', bad_place: 'ম্যাপ থেকে পিকআপ ও গন্তব্য বাছুন',
+    bad_km: 'দূরত্ব ঠিক নেই। জায়গা দুটো আবার বাছুন।', bad_ref: 'বন্ধুর নম্বর ঠিক নেই (নিজের নম্বর দেবেন না)', bad_time: 'সঠিক সময় বাছুন (৩০ দিনের মধ্যে)',
+    bad_note: 'নোট ছোট করে লিখুন', too_many: 'অনেকগুলো বুকিং হয়ে গেছে। একটু পরে চেষ্টা করুন বা কল করুন।',
+    outside_area: 'পিকআপ আমাদের সার্ভিস এলাকার বাইরে', too_far: 'দূরত্ব সীমার বেশি। সরাসরি কল করুন।', same_place: 'পিকআপ ও গন্তব্য একই জায়গা',
+    no_route: 'এই দুই জায়গার মধ্যে রাস্তা পাওয়া যায়নি। পিন রাস্তার কাছে সরান।', map_net: 'ম্যাপ সার্ভার পাওয়া যাচ্ছে না। ইন্টারনেট দেখে আবার চেষ্টা করুন।',
+    map_busy: 'ম্যাপ সার্ভার ব্যস্ত। একটু পরে চেষ্টা করুন।', map_key: 'ম্যাপের API key ঠিক নেই', gps: 'GPS পাওয়া যায়নি। Location permission দিন বা ম্যাপে বেছে নিন।',
+    not_admin: 'এই অ্যাকাউন্ট অ্যাডমিন নয়', not_approved: 'রাইডার অ্যাকাউন্ট এখনো অনুমোদন হয়নি', phone_used: 'এই নম্বর দিয়ে আগেই রাইডার আছে',
+    bad_vehicle: 'গাড়ির নম্বর ঠিক করে দিন', bad_rider: 'এই রাইডারকে পাঠানো যাবে না', bad_settings: 'সেটিং-এর কোনো মান ভুল',
+    confirm_email: 'ইমেল কনফার্ম করতে হবে। (অ্যাডমিন: Supabase-এ "Confirm email" বন্ধ করুন)',
+    'Invalid login credentials': 'ইমেল বা পাসওয়ার্ড ভুল', 'User already registered': 'এই ইমেলে আগেই অ্যাকাউন্ট আছে, লগইন করুন',
+    network: 'ইন্টারনেট সমস্যা। আবার চেষ্টা করুন।', taken: 'এই রাইড আর নেই (অন্য কেউ নিয়েছে)', busy: 'আগের রাইড শেষ করুন', offline: 'আগে অনলাইন হন',
+    wrong_otp: 'OTP ভুল', locked: '৫ বার ভুল OTP। অ্যাডমিনকে কল করুন।',
+    weak_pass: 'পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে', pass_mismatch: 'দুটো পাসওয়ার্ড মেলেনি', account_locked: '৫ বার ভুল পাসওয়ার্ড! নিরাপত্তার জন্য ১৫ মিনিট অ্যাকাউন্ট লক থাকবে।', old_pass_wrong: 'পুরোনো পাসওয়ার্ড ভুল', customer_exists: 'এই মোবাইল নম্বরে আগেই অ্যাকাউন্ট আছে, লগইন করুন', bad_login: 'মোবাইল নম্বর বা পাসওয়ার্ড ভুল'
+  };
+  const msg = e => { const m = (e && e.message) || String(e); return ERR[m] || (/fetch|network/i.test(m) ? ERR.network : m); };
+  const STATUS = { new: 'নতুন', forwarded: 'রাইডার খোঁজা হচ্ছে', accepted: 'রাইডার আসছেন', started: 'রাইড চলছে', completed: 'শেষ', cancelled: 'বাতিল' };
+
+  const S = {
+    settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
+      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [] },
+    error: '', seen: null, lastRing: 0, authed: {}, admin: null, adminVer: null, rider: null, rides: [], ads: []
+  };
+
+  /* ---------- helpers ---------- */
+  const route = () => { const h = location.hash.slice(1); return ROUTES.includes(h) ? h : APP_HOME; };
+  const go = (h, replace) => { if (route() === h) return render(); if (replace) location.replace('#' + h); else location.hash = h; };
+  const fareFor = km => { const s = S.settings; return km <= s.base_km ? s.base_fare : Math.max(s.base_fare, Math.round(km * s.per_km)); };
+  const center = () => ({ lat: S.settings.center_lat, lng: S.settings.center_lng });
+  const tel = p => 'tel:+91' + esc(p);
+  const wa = (p, text) => `https://wa.me/${p ? '91' + esc(p) : ''}?text=${encodeURIComponent(text)}`;
+  const ext = 'target="_blank" rel="noopener"';
+  const nav = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${Number(lat)},${Number(lng)}`;
+  const mapPoint = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${Number(lat)},${Number(lng)}`;
+  const chip = (s, text) => `<span class="chip s-${s}">${text || STATUS[s]}</span>`;
+  const trip = (b, act) => {
+    const row = (cls, text, id) => act ? `<button type="button" class="${cls}" data-act="${act}" data-id="${id}">${esc(text)}</button>` : `<p class="${cls}">${esc(text)}</p>`;
+    return `<div class="trip">${row('from', b.pickup, 'pickup')}${row('to', b.drop_loc, 'drop')}</div>`;
+  };
+  const header = (title, back) => `<div class="phead"><button class="iconbtn" data-act="${back || 'back'}" aria-label="পিছনে">${icon('back')}</button><h1>${title}</h1></div>`;
+
+  /* ---------- UI ---------- */
+  let toastT;
+  const tr = s => V.tr ? V.tr(s) : s;
+  function toast(t) { const el = $('#toast'); el.textContent = tr(t); el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3500); }
+  function modal(html, cls) { $('#modal').innerHTML = tr(`<div class="back" data-act="close"></div><div class="panel ${cls || ''}" role="dialog" aria-modal="true"><button class="x" data-act="close" aria-label="বন্ধ">✕</button>${html}</div>`); }
+  const closeModal = () => { $('#modal').innerHTML = ''; };
+  const confirmBox = (title, label, act, id) => modal(`<h3>${title}</h3><div class="row"><button class="btn ghost" data-act="close">না</button><button class="btn danger" data-act="${act}" data-id="${esc(id)}">${label}</button></div>`);
+  function copy(text, ok) {
+    const manual = () => modal(`<h3>Copy করুন</h3><textarea rows="8" readonly>${esc(text)}</textarea>`);
+    if (!navigator.clipboard) return manual();
+    navigator.clipboard.writeText(text).then(() => toast(ok)).catch(manual);
+  }
+
+  let lastHtml = '', lastRoute = '';
+  function paint(html) {
+    html = tr(html);
+    if (html === lastHtml) return false;
+    const app = $('#app'), keep = {}, focus = document.activeElement && document.activeElement.id;
+    const sh = $('.sheet', app), scroll = sh && lastRoute === route() ? sh.scrollTop : 0;
+    app.querySelectorAll('[data-keep]').forEach(e => { keep[e.id] = e.type === 'checkbox' ? e.checked : e.value; });
+    app.innerHTML = lastHtml = html;
+    Object.keys(keep).forEach(id => { const e = document.getElementById(id); if (e) e[e.type === 'checkbox' ? 'checked' : 'value'] = keep[id]; });
+    if (focus) { const e = document.getElementById(focus); if (e) e.focus({ preventScroll: true }); }
+    const nsh = $('.sheet', app); if (nsh) nsh.scrollTop = scroll;
+    lastRoute = route();
+    return true;
+  }
+  function render() {
+    const r = route();
+    const view = V.views[r]();
+    if (!view) return;
+    $('#top').innerHTML = '';
+    const items = V.navItems ? V.navItems(r) : [];
+    const n = $('#nav'); n.innerHTML = tr(items.join('')); n.hidden = !items.length;
+    const b = document.body.classList;
+    b.toggle('demo-on', false); b.toggle('hasnav', !!items.length); b.toggle('mapmode', !!view.map); b.toggle('picking', !!view.pin);
+    paint(view.html);
+    if (view.map) {
+      const sh = $('.sheet'), h = sh ? sh.offsetHeight : 0;
+      document.documentElement.style.setProperty('--sheet', h + 'px');
+      V.map.show(Object.assign({ center: center() }, view.map, { bottom: view.pin ? 0 : h }));
+    }
+  }
+
+  /* ---------- Alerts ---------- */
+  let actx;
+  const alertsOn = () => ls.get('vira_alerts') === '1';
+  function unlock() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { /* no audio */ } }
+  document.addEventListener('pointerdown', unlock, { passive: true });
+  function ring(title, body) {
+    S.lastRing = Date.now();
+    if (!alertsOn()) return;
+    try {
+      unlock();
+      [0, .25, .5, .9, 1.150, 1.400].forEach((t, i) => {
+        const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + t;
+        o.type = 'square'; o.frequency.value = i % 3 === 2 ? 1320 : 990;
+        g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.35, at + .02); g.gain.exponentialRampToValueAtTime(.0001, at + .2);
+        o.connect(g).connect(actx.destination); o.start(at); o.stop(at + .22);
+      });
+    } catch (e) { /* no audio */ }
+    try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 500]); } catch (e) { /* ignore */ }
+    try {
+      if (window.Notification && Notification.permission === 'granted' && navigator.serviceWorker)
+        navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'icon-192.png', tag: 'vira', renotify: true })).catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+  function watch(ids, title) {
+    const fresh = S.seen && ids.some(i => !S.seen.has(i)), first = !S.seen;
+    S.seen = new Set(ids);
+    if (ids.length && (fresh || (first && alertsOn()) || (!first && Date.now() - S.lastRing > 45000))) {
+      ring(title, ids.length + 'টি অপেক্ষায়'); if (fresh) toast('🔔 ' + title);
+    }
+    const appTitle = APP === 'admin' ? 'VIRA Admin' : APP === 'rider' ? 'VIRA Rider' : 'VIRA Ride';
+    document.title = (ids.length ? `(${ids.length}) ` : '') + appTitle;
+  }
+  const alertBtn = () => `<button class="pill ${alertsOn() ? 'on' : 'pulse'}" data-act="alerts">${icon('bell')} অ্যালার্ট ${alertsOn() ? 'চালু' : 'চালু করুন'}</button>`;
+
+  /* ---------- Live refresh ---------- */
+  let busy = false, again = false, timer;
+  async function refresh() {
+    if (busy) { again = true; return; }
+    busy = true; clearTimeout(timer);
+    const r = route(), poll = V.polls[r];
+    try { if (poll) await poll.run(); S.error = ''; }
+    catch (e) { if (S.error !== msg(e)) toast(msg(e)); S.error = msg(e); }
+    busy = false;
+    if (route() === r && poll) render();
+    if (again || route() !== r) { again = false; return refresh(); }
+    if (poll) timer = setTimeout(refresh, poll.ms);
+  }
+
+  V.views = {}; V.polls = {}; V.forms = {}; V.enter = {};
+  V.act = {
+    close: closeModal,
+    'set-lang': id => V.setLang && V.setLang(id),
+    'ad-click': (id, el) => { if (id) api.rpc('customer', 'campaign_hit', { p_id: id, p_event: 'click' }).catch(() => {}); },
+    back: () => { if (history.length > 1) history.back(); else go(APP_HOME); },
+    alerts: async () => {
+      const on = !alertsOn(); ls.set('vira_alerts', on ? '1' : '0');
+      if (on) { unlock(); ring('VIRA অ্যালার্ট চালু', 'নতুন বুকিং এলে এভাবে বাজবে'); try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); } catch (e) { /* blocked */ } }
+      render();
+    },
+    sos: () => modal(`<h3>জরুরি সাহায্য</h3><a class="btn danger big" href="tel:112">112 : পুলিশ / ইমার্জেন্সি</a><a class="btn big" href="${tel(S.settings.phone)}">VIRA-কে কল করুন</a><a class="btn wa big" ${ext} href="${wa(S.settings.phone, 'SOS! আমার সাহায্য দরকার। আমার location পাঠাচ্ছি।')}">WhatsApp-এ SOS</a><p class="note">WhatsApp খুলে 📎 → Location পাঠান।</p>`)
+  };
+
+  /* ---------- ইন-অ্যাপ অ্যাড ও পপআপ ইঞ্জিন ---------- */
+  const safeUrl = u => /^(https?:|tel:|mailto:)/i.test(String(u || '').trim()) ? String(u).trim() : '';
+  function ytId(u) {
+    const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : '';
+  }
+  function adMedia(c) {
+    const u = safeUrl(c.media_url); if (!u) return '';
+    const yt = ytId(u);
+    if (yt) return `<div class="advideo"><iframe src="https://www.youtube.com/embed/${yt}?rel=0" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    if (c.kind === 'video' || /\.(mp4|webm|ogg)(\?|$)/i.test(u)) return `<video class="advideo" src="${esc(u)}" controls playsinline preload="metadata"></video>`;
+    return `<img class="adimg" src="${esc(u)}" alt="${esc(c.title)}">`;
+  }
+  function adCta(c) {
+    const u = safeUrl(c.cta_url);
+    return c.cta_text && u ? `<a class="btn big" ${/^https?:/i.test(u) ? ext : ''} data-act="ad-click" data-id="${esc(c.id)}" href="${esc(u)}">${esc(c.cta_text)}</a>` : '';
+  }
+  const seenKey = id => 'vira_ad_seen_' + id;
+  function hitView(id) {
+    try { if (sessionStorage.getItem('vira_ad_v_' + id)) return; sessionStorage.setItem('vira_ad_v_' + id, '1'); } catch (e) {}
+    api.rpc('customer', 'campaign_hit', { p_id: id, p_event: 'view' }).catch(() => {});
+  }
+  V.ads = {
+    async load(target) {
+      try { S.ads = (await api.rpc('customer', 'get_campaigns', { p_target: target })) || []; } catch (e) { S.ads = []; }
+      return S.ads;
+    },
+    tickerHtml() {
+      const list = (S.ads || []).filter(c => c.kind === 'ticker');
+      if (!list.length) return '';
+      const c = list[0], u = safeUrl(c.cta_url); hitView(c.id);
+      return `<div class="adticker"><span>📢 <b>${esc(c.title)}</b>${c.body ? ' · ' + esc(c.body) : ''}</span>${c.cta_text && u ? `<a ${/^https?:/i.test(u) ? ext : ''} data-act="ad-click" data-id="${esc(c.id)}" href="${esc(u)}">${esc(c.cta_text)}</a>` : ''}</div>`;
+    },
+    bannersHtml() {
+      const list = (S.ads || []).filter(c => c.kind === 'banner');
+      if (!list.length) return '';
+      return list.map(c => {
+        hitView(c.id);
+        return `<div class="adbanner">${adMedia(c)}<div class="adbody"><span class="adtag">অফার / আপডেট</span><b>${esc(c.title)}</b>${c.body ? `<p>${esc(c.body)}</p>` : ''}${adCta(c)}</div></div>`;
+      }).join('');
+    },
+    showPopup(force) {
+      if (!force && $('#modal').innerHTML) return;
+      const list = force ? [force] : (S.ads || []).filter(c => c.kind === 'popup' || c.kind === 'video');
+      const c = list.find(x => {
+        if (force) return true;
+        try { return !sessionStorage.getItem(seenKey(x.id)); } catch (e) { return true; }
+      });
+      if (!c) return;
+      if (!force) { try { sessionStorage.setItem(seenKey(c.id), '1'); } catch (e) {} hitView(c.id); }
+      modal(`<span class="adtag">${c.kind === 'video' ? '🎬 ভিডিও' : '📢 বিশেষ ঘোষণা'}</span><h3 style="margin-top:6px">${esc(c.title)}</h3>${adMedia(c)}${c.body ? `<p class="adtext">${esc(c.body)}</p>` : ''}${adCta(c)}<button class="btn ghost big" data-act="close">বন্ধ করুন</button>`);
+    }
+  };
+  Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header,
+    toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn });
+
+  V.start = function () {
+    document.addEventListener('click', async e => {
+      const el = e.target.closest('[data-act]');
+      if (!el || el.disabled) return;
+      if (el.tagName === 'A') { setTimeout(closeModal, 100); return; }
+      try { await V.act[el.dataset.act](el.dataset.id, el); } catch (err) { toast(msg(err)); }
+    });
+    document.addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = e.target, btn = form.querySelector('button:not([type="button"])');
+      if (btn && btn.disabled) return;
+      if (btn) btn.disabled = true;
+      try { await V.forms[form.dataset.form](form); } catch (err) { toast(msg(err)); }
+      if (btn) btn.disabled = false;
+    });
+    const entered = () => { const r = route(); if (V.enter[r]) V.enter[r](); };
+    window.addEventListener('hashchange', () => {
+      closeModal(); if (S.pending) { modal(S.pending); S.pending = null; }
+      lastHtml = ''; S.seen = null; S.error = ''; document.title = APP === 'admin' ? 'VIRA Admin' : APP === 'rider' ? 'VIRA Rider' : 'VIRA Ride';
+      if (document.activeElement) document.activeElement.blur();
+      entered(); render(); window.scrollTo(0, 0); refresh();
+    });
+    window.addEventListener('storage', () => { if (DEMO && V.polls[route()]) refresh(); });
+    window.addEventListener('resize', () => { if (document.body.classList.contains('mapmode') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) render(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not allowed here */ }
+    entered(); render();
+    api.rpc('customer', 'get_settings').then(s => { if (s) { S.settings = s; V.map.refit(); render(); } }).catch(e => toast(msg(e)));
+    if (APP === 'customer' || APP === 'rider') V.ads.load(APP).then(() => { render(); setTimeout(() => { if ((APP === 'customer' && route() === 'book') || (APP === 'rider' && S.rider && S.rider.me)) V.ads.showPopup(); }, 800); });
+    refresh();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => V.start()); else setTimeout(() => V.start());
+})();
