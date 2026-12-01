@@ -146,6 +146,30 @@
     document.title = (ids.length ? `(${ids.length}) ` : '') + appTitle;
   }
   const alertBtn = () => `<button class="pill ${alertsOn() ? 'on' : 'pulse'}" data-act="alerts">${icon('bell')} অ্যালার্ট ${alertsOn() ? 'চালু' : 'চালু করুন'}</button>`;
+  /* ---------- ইউনিক UI সাউন্ড ইফেক্ট (Booking / Accept / Arrived / Done) ---------- */
+  const SFX = {
+    booked:   [[523.25, 0, .14, 'triangle'], [659.25, .11, .14, 'triangle'], [783.99, .22, .16, 'triangle'], [1046.5, .34, .34, 'sine']],
+    accepted: [[587.33, 0, .14, 'sine'], [880, .12, .16, 'sine'], [1174.66, .26, .38, 'triangle']],
+    arrived:  [[783.99, 0, .16, 'sine'], [1046.5, .18, .18, 'sine'], [783.99, .38, .16, 'sine'], [1046.5, .56, .28, 'sine']],
+    done:     [[523.25, 0, .12, 'sine'], [659.25, .1, .12, 'sine'], [783.99, .2, .14, 'sine'], [1046.5, .32, .4, 'triangle']]
+  };
+  function sfx(kind) {
+    const notes = SFX[kind]; if (!notes) return;
+    try {
+      unlock();
+      notes.forEach(([freq, delay, dur, type]) => {
+        const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + delay;
+        o.type = type || 'sine'; o.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(.0001, at);
+        g.gain.exponentialRampToValueAtTime(.28, at + .02);
+        g.gain.exponentialRampToValueAtTime(.0001, at + dur);
+        o.connect(g).connect(actx.destination); o.start(at); o.stop(at + dur + .03);
+      });
+    } catch (e) { /* audio blocked */ }
+    try {
+      if (navigator.vibrate) navigator.vibrate(kind === 'accepted' ? [120, 60, 180] : kind === 'arrived' ? [200, 80, 200] : [60, 40, 80]);
+    } catch (e) { /* ignore */ }
+  }
 
   /* ---------- Live refresh ---------- */
   let busy = false, again = false, timer;
@@ -229,7 +253,7 @@
     }
   };
   Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header,
-    toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn });
+    toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn, sfx });
 
   V.start = function () {
     document.addEventListener('click', async e => {

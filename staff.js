@@ -445,12 +445,12 @@
     reset: () => { api.reset(); gpsSync(false); S.admin = null; S.rider = null; S.authed = {}; S.rides = []; S.adminVer = null; S.seen = null; if (S.trip) { S.trip.pickup = S.trip.drop = null; S.trip.gpsTried = false; } go(V.APP_HOME); toast('ডেমো নতুন হলো'); api.rpc('customer', 'get_settings').then(s => { S.settings = s; render(); }); },
     online: id => act('rider', 'rider_set_online', { p_on: id === '1' }),
     preview: id => { S.preview = id; render(); const sh = $('.sheet'); if (sh) sh.scrollTop = 0; },
-    accept: id => act('rider', 'rider_accept', { p_id: id }, 'রাইড আপনার! কাস্টমারকে কল করুন'),
+    accept: async id => { const o = await act('rider', 'rider_accept', { p_id: id }, 'রাইড আপনার! কাস্টমারকে কল করুন'); if (o && o.ok && V.sfx) V.sfx('accepted'); return o; },
     skip: id => act('rider', 'rider_skip', { p_id: id }),
     arrived: id => act('rider', 'rider_arrived', { p_id: id }, 'কাস্টমারকে জানানো হলো'),
     'release-ask': id => confirmBox('রাইড ছেড়ে দেবেন? অ্যাডমিন অন্য কাউকে পাঠাবেন।', 'ছেড়ে দিন', 'release', id),
     release: id => act('rider', 'rider_release', { p_id: id }),
-    finish: (id, el) => act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n }, 'রাইড শেষ!')
+    finish: async (id, el) => { const o = await act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n }, 'রাইড শেষ!'); if (o && V.sfx) V.sfx('done'); return o; }
   });
 
   const profile = () => ({ p_name: val('r-name'), p_phone: val('r-phone'), p_vehicle: val('r-veh') });

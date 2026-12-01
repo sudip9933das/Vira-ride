@@ -256,6 +256,7 @@
     }
     resetTrip();
     ls.set(RIDES_KEY, JSON.stringify([{ id: out.id, token: out.token, path }].concat(myRides()).slice(0, 20)));
+    if (V.sfx) V.sfx('booked');
     T.track = out.id; T.list = false; S.rides = [];
     S.pending = `<div class="center"><div class="tick">✓</div><h3>বুকিং কনফার্ম হয়েছে</h3><p>${esc(out.code)} · ${args.p_km} km · <b>${money(out.fare)}</b></p></div>
       <a class="btn wa big" ${ext} data-act="close" href="${wa(S.settings.phone, `নতুন বুকিং ${out.code}\nনাম: ${args.p_name}\nমোবাইল: ${args.p_phone}\nপিকআপ: ${args.p_pickup}\n${mapPoint(a.lat, a.lng)}\nগন্তব্য: ${args.p_drop}\n${mapPoint(b.lat, b.lng)}\n${args.p_km} km | ${money(out.fare)}\nসময়: ${args.p_when ? when(args.p_when) : 'এখনই'}`)}">${icon('chat')} WhatsApp-এও জানান</a><button class="btn ghost big" data-act="close">রাইড ট্র্যাক করুন</button>`;
@@ -270,7 +271,14 @@
       if (o && (o.status === 'cancelled' || (o.status === 'completed' && o.rating))) return o;
       return api.rpc('customer', 'track_booking', { p_id: m.id, p_token: m.token });
     }));
-    S.rides = got.filter(Boolean);
+    const freshRides = got.filter(Boolean);
+    freshRides.forEach(b => {
+      const prev = old[b.id]; if (!prev) return;
+      if (['new', 'forwarded'].includes(prev.status) && b.status === 'accepted') { if (V.sfx) V.sfx('accepted'); toast('🔔 রাইডার আপনার রাইড গ্রহণ করেছেন!'); }
+      else if (!prev.arrived_at && b.arrived_at && b.status === 'accepted') { if (V.sfx) V.sfx('arrived'); toast('🔔 রাইডার পিকআপ পয়েন্টে পৌঁছে গেছেন!'); }
+      else if (prev.status !== 'completed' && b.status === 'completed') { if (V.sfx) V.sfx('done'); }
+    });
+    S.rides = freshRides;
     if (mine.length && !S.rides.length) ls.set(RIDES_KEY, '[]');
   } };
   V.polls.book = { ms: 15000, run: async () => { if (myRides().length) await V.polls.rides.run(); } };
