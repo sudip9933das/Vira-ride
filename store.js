@@ -94,7 +94,7 @@
         pickup_lat: a.p_lat, pickup_lng: a.p_lng, drop_loc: a.p_drop, drop_lat: a.p_dlat, drop_lng: a.p_dlng, minutes: a.p_mins || 0,
         pay_pref: a.p_pay === 'upi' ? 'upi' : 'cash', arrived_at: null, km: a.p_km, fare: fare(s.settings, a.p_km),
         scheduled_at: a.p_when || null, note: a.p_note || null, ref_phone: a.p_ref || null,
-        status: s.settings.auto_forward ? 'forwarded' : 'new', offered_to: null, rider_id: null, pay_mode: null, commission: 0,
+        status: 'new', offered_to: null, rider_id: null, pay_mode: null, commission: 0,
         rating: null, otp: String(Math.floor(1000 + Math.random() * 9000)), tries: 0, skipped: [], created_at: now() };
       s.bookings.unshift(b);
       return b;
@@ -371,7 +371,7 @@
           wallet: { total: totComm, paid: paidComm, due: Math.max(0, totComm - paidComm), payments: pays.slice(0, 20) },
           stats: { accepted: acc, skipped: skips, online_mins: (r.online_mins_today || 0) },
           leaderboard: lb,
-          offers: s.bookings.filter(b => ok && r.online && b.status === 'forwarded' && (!b.offered_to || b.offered_to === r.id) && !b.skipped.includes(r.id)).map(pub).reverse(),
+          offers: s.bookings.filter(b => ok && r.online && (b.status === 'forwarded' || (b.status === 'new' && !b.scheduled_at && Date.now() - new Date(b.created_at) >= 10000)) && (!b.offered_to || b.offered_to === r.id) && !b.skipped.includes(r.id)).map(b => ({ ...pub(b), customer_name: b.customer_name, phone: b.phone, forwarded_at: b.forwarded_at || new Date(new Date(b.created_at).getTime() + 10000).toISOString(), fare_req_amount: b.fare_req_amount, fare_req_rider: b.fare_req_rider })).reverse(),
           active: s.bookings.filter(b => ok && b.rider_id === r.id && ['accepted', 'started'].includes(b.status)).map(b => ({ ...b, token: undefined, otp: undefined })),
           history: hist
         };

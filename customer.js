@@ -328,6 +328,10 @@
     freshRides.forEach(b => {
       const prev = old[b.id]; if (!prev) return;
       if (['new', 'forwarded'].includes(prev.status) && b.status === 'accepted') { if (V.sfx) V.sfx('accepted'); toast('🔔 রাইডার আপনার রাইড গ্রহণ করেছেন!'); }
+      else if (['new', 'forwarded'].includes(prev.status) && b.status === 'cancelled' && !autoCancelDone.has(b.id)) {
+        autoCancelDone.add(b.id);
+        modal(`<div class="center"><div style="font-size:44px;margin-bottom:6px">😔</div><h3>কোনো রাইডার অ্যাভেলেবল নেই</h3><p class="note" style="margin:10px 0 14px">দুঃখিত, এই মুহূর্তে কোনো রাইডার অ্যাভেলেবল না থাকায় আপনার বুকিং (${esc(b.code)}) বাতিল করা হয়েছে। অনুগ্রহ করে একটু পরে আবার চেষ্টা করুন।</p><button class="btn big" data-act="close">ঠিক আছে</button></div>`);
+      }
       else if (!prev.arrived_at && b.arrived_at && b.status === 'accepted') { if (V.sfx) V.sfx('arrived'); toast('🔔 রাইডার পিকআপ পয়েন্টে পৌঁছে গেছেন!'); }
       else if (prev.status !== 'completed' && b.status === 'completed') { if (V.sfx) V.sfx('done'); }
     });
@@ -374,7 +378,7 @@
       map: { markers, path: local.path, fit, fitKey: `ride:${b.id}:${b.status}:${hasR}` },
       html: `<div class="float-top"><button class="fab" data-act="home" aria-label="হোম">${icon('back')}</button><span></span><button class="pill solid" data-act="allrides">সব রাইড</button></div>
         <section class="sheet tall"><div class="status ${searching ? 'searching' : ''}">${searching ? '<div class="radar"><i></i><i></i><span>🏍️</span></div>' : ''}<div><h2>${h}</h2><p>${sub}</p></div>${searching ? '<div class="bar"><i></i></div>' : ''}</div>
-        ${searching && !b.scheduled_at ? (() => { const rem = Math.max(0, 60 - Math.floor((Date.now() - new Date(b.created_at)) / 1000)); return `<div class="tbar ${rem <= 15 ? 'red' : ''}" data-ctimer="${esc(b.created_at)}" data-cid="${esc(b.id)}"><span>⏱️ রাইডার খোঁজার সময় বাকি</span><b>00:${String(rem).padStart(2, '0')}</b></div>`; })() : ''}
+        ${searching && !b.scheduled_at ? (() => { const rem = Math.max(0, 120 - Math.floor((Date.now() - new Date(b.created_at)) / 1000)); const mm = String(Math.floor(rem / 60)).padStart(2, '0'), ss = String(rem % 60).padStart(2, '0'); return `<div class="tbar ${rem <= 15 ? 'red' : ''}" data-ctimer="${esc(b.created_at)}" data-cid="${esc(b.id)}"><span>⏱️ রাইডার খোঁজার সময় বাকি</span><b>${mm}:${ss}</b></div>`; })() : ''}
         ${searching && b.fare_req_amount && Number(b.fare_req_amount) > Number(b.fare) ? `<div class="card" style="margin:8px 0;border-color:#f59e0b;background:#fffbeb"><b>💰 রাইডার ভাড়া বাড়ানোর অনুরোধ করেছেন</b><p class="note" style="margin:4px 0 8px">প্রস্তাবিত নতুন ভাড়া: <b>${money(b.fare_req_amount)}</b> (আগের ভাড়া ${money(b.fare)})</p><button class="btn big" data-act="accept-fare" data-id="${esc(b.id)}">নতুন ভাড়া (${money(b.fare_req_amount)}) মেনে নিন</button></div>` : ''}
         ${b.scheduled_at ? `<p class="hint">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}
         ${riderBox(b)}
@@ -516,15 +520,15 @@
   setInterval(async () => {
     if (V.APP !== 'customer') return;
     document.querySelectorAll('[data-ctimer]').forEach(el => {
-      const rem = Math.max(0, 60 - Math.floor((Date.now() - new Date(el.dataset.ctimer)) / 1000));
+      const rem = Math.max(0, 120 - Math.floor((Date.now() - new Date(el.dataset.ctimer)) / 1000));
       el.classList.toggle('red', rem <= 15);
-      const b = el.querySelector('b'); if (b) b.textContent = '00:' + String(rem).padStart(2, '0');
+      const b = el.querySelector('b'); if (b) b.textContent = String(Math.floor(rem / 60)).padStart(2, '0') + ':' + String(rem % 60).padStart(2, '0');
     });
     const list = S.rides || [];
     for (const r of list) {
       if (!['new', 'forwarded'].includes(r.status) || r.scheduled_at) continue;
       const age = Math.floor((Date.now() - new Date(r.created_at)) / 1000);
-      if (age >= 60 && !autoCancelDone.has(r.id)) {
+      if (age >= 120 && !autoCancelDone.has(r.id)) {
         autoCancelDone.add(r.id);
         const m = myRides().find(x => x.id === r.id);
         if (!m) continue;
@@ -532,7 +536,7 @@
           const ok = await api.rpc('customer', 'customer_cancel', { p_id: r.id, p_token: m.token });
           if (ok) {
             await refresh();
-            modal(`<div class="center"><div style="font-size:44px;margin-bottom:6px">😔</div><h3>কোনো রাইডার অ্যাভেলেবল নেই</h3><p class="note" style="margin:10px 0 14px">১ মিনিটের মধ্যে কোনো রাইডার সাড়া না দেওয়ায় আপনার বুকিং (${esc(r.code)}) অটোমেটিক বাতিল করা হয়েছে। অনুগ্রহ করে একটু পরে আবার চেষ্টা করুন।</p><button class="btn big" data-act="close">ঠিক আছে</button></div>`);
+            modal(`<div class="center"><div style="font-size:44px;margin-bottom:6px">😔</div><h3>কোনো রাইডার অ্যাভেলেবল নেই</h3><p class="note" style="margin:10px 0 14px">২ মিনিটের মধ্যে কোনো রাইডার সাড়া না দেওয়ায় আপনার বুকিং (${esc(r.code)}) অটোমেটিক বাতিল করা হয়েছে। অনুগ্রহ করে একটু পরে আবার চেষ্টা করুন।</p><button class="btn big" data-act="close">ঠিক আছে</button></div>`);
           }
         } catch (e) {}
       }
