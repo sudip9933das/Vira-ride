@@ -70,14 +70,16 @@
     function seed() {
       const s = {
         rev: 1, seq: 1001,
-        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
+        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5,
           center_lat: 22.071444, center_lng: 87.336914, radius_km: 30,
           places: [{ n: 'বেলদা স্টেশন', lat: 22.071444, lng: 87.336914 }, { n: 'বেলদা কলেজ', lat: 22.0753023, lng: 87.3296615 }] },
         locations: {},
         customers: [{ name: 'Demo Customer', phone: '9000000099', password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
         campaigns: [{ id: 'demo-ad-1', title: 'স্বাগতম অফার! প্রথম রাইডে ₹১০ ছাড়', body: 'বন্ধুদের রেফার করুন আর প্রতি রাইডে বাঁচান। সীমিত সময়ের অফার!', kind: 'banner', target: 'customer', media_url: '', cta_text: 'এখনই কল করুন', cta_url: 'tel:+919332773228', active: true, starts_at: null, ends_at: null, views: 24, clicks: 6, created_at: now() }],
-        riders: [1, 2, 3].map(n => ({ id: 'demo-r' + n, name: 'Demo Rider ' + n, phone: '900000000' + n, vehicle_no: 'WB-00-DEMO-' + n,
-          approved: n < 3, blocked: false, online: n < 3, created_at: now() })),
+        commission_payments: [{ id: 'cp1', rider_id: 'demo-r1', amount: 20, note: 'ক্যাশ জমা', created_at: now() }],
+        riders: [1, 2, 3].map(n => ({ id: 'demo-r' + n, name: 'Demo Rider ' + n, phone: '900000000' + n, vehicle_no: 'WB-34-VR-100' + n,
+          upi_id: n === 1 ? 'virarider1@upi' : '', bike_model: n === 1 ? 'Honda Shine (Black)' : 'Hero Splendor', dl_no: n === 1 ? 'WB34-2021004512' : '', verified: n === 1,
+          approved: n < 3, blocked: false, online: n < 3, online_since: n < 3 ? now() : null, online_mins_today: n === 1 ? 85 : 30, created_at: now() })),
         bookings: []
       };
       add(s, { p_name: 'Demo Customer', p_phone: '9000000099', p_pickup: 'বেলদা স্টেশন', p_drop: 'বেলদা কলেজ', p_km: 1.2, p_mins: 4,
@@ -157,7 +159,7 @@
         const r = s.riders.find(x => x.id === b.rider_id);
         const show = r && ['accepted', 'started', 'completed'].includes(b.status);
         return { ...b, token: undefined, otp: ['new', 'forwarded', 'accepted'].includes(b.status) ? b.otp : null,
-          rider: show ? Object.assign({ name: r.name, phone: b.status !== 'completed' ? r.phone : null, vehicle_no: r.vehicle_no },
+          rider: show ? Object.assign({ name: r.name, phone: b.status !== 'completed' ? r.phone : null, vehicle_no: r.vehicle_no, bike_model: r.bike_model || '', verified: !!r.verified },
             b.status !== 'completed' && s.locations[r.id] ? { lat: s.locations[r.id].lat, lng: s.locations[r.id].lng, loc_at: s.locations[r.id].at } : {}) : null };
       },
       customer_cancel(s, a) {
@@ -207,7 +209,25 @@
       admin_delete_campaign(s, a) {
         s.campaigns = (s.campaigns || []).filter(x => x.id !== a.p_id); return true;
       },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      rider_update_profile(s, a) {
+        const r = s.riders.find(x => x.id === session('rider')); if (!r) return false;
+        r.upi_id = String(a.p_upi || '').trim() || null;
+        r.bike_model = String(a.p_bike || '').trim() || null;
+        r.dl_no = String(a.p_dl || '').trim().toUpperCase() || null;
+        return true;
+      },
+      admin_verify_rider(s, a) {
+        const r = s.riders.find(x => x.id === a.p_rider); if (!r) return false;
+        r.verified = !!a.p_verified; return true;
+      },
+      admin_record_commission(s, a) {
+        const amt = Math.round(Number(a.p_amount) || 0);
+        if (amt <= 0) fail('bad_settings');
+        s.commission_payments = s.commission_payments || [];
+        s.commission_payments.unshift({ id: uid(), rider_id: a.p_rider, amount: amt, note: String(a.p_note || '').trim() || null, created_at: now() });
+        return true;
+      },
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
@@ -294,11 +314,26 @@
         if (!r) return null;
         const ok = r.approved && !r.blocked;
         const pub = b => ({ ...b, token: undefined, otp: undefined, phone: undefined, customer_name: undefined, ref_phone: undefined, direct: b.offered_to === r.id });
+        const hist = s.bookings.filter(b => b.rider_id === r.id && b.status === 'completed').sort((x, y) => y.completed_at.localeCompare(x.completed_at));
+        const totComm = hist.reduce((t, b) => t + (b.commission || 0), 0);
+        const pays = (s.commission_payments || []).filter(p => p.rider_id === r.id);
+        const paidComm = pays.reduce((t, p) => t + (p.amount || 0), 0);
+        const skips = s.bookings.filter(b => (b.skipped || []).includes(r.id)).length;
+        const acc = s.bookings.filter(b => b.rider_id === r.id && ['accepted', 'started', 'completed'].includes(b.status)).length;
+        const lb = s.riders.filter(x => x.approved && !x.blocked).map(x => {
+          const d = s.bookings.filter(b => b.rider_id === x.id && b.status === 'completed');
+          const rt = d.filter(b => b.rating);
+          return { name: x.name, rides: d.length, rating: rt.length ? Number((rt.reduce((a, b) => a + b.rating, 0) / rt.length).toFixed(1)) : 0, is_me: x.id === r.id };
+        }).sort((a, b) => b.rides - a.rides || b.rating - a.rating).slice(0, 5);
         return {
           me: r, admin_phone: s.settings.phone,
+          target: { rides: s.settings.daily_target || 10, bonus: s.settings.daily_bonus || 100, free_wait: s.settings.free_wait_mins || 5 },
+          wallet: { total: totComm, paid: paidComm, due: Math.max(0, totComm - paidComm), payments: pays.slice(0, 20) },
+          stats: { accepted: acc, skipped: skips, online_mins: (r.online_mins_today || 0) },
+          leaderboard: lb,
           offers: s.bookings.filter(b => ok && r.online && b.status === 'forwarded' && (!b.offered_to || b.offered_to === r.id) && !b.skipped.includes(r.id)).map(pub).reverse(),
           active: s.bookings.filter(b => ok && b.rider_id === r.id && ['accepted', 'started'].includes(b.status)).map(b => ({ ...b, token: undefined, otp: undefined })),
-          history: s.bookings.filter(b => b.rider_id === r.id && b.status === 'completed').sort((x, y) => y.completed_at.localeCompare(x.completed_at))
+          history: hist
         };
       },
       rider_accept(s, a) {

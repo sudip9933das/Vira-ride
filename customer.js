@@ -285,7 +285,7 @@
 
   function riderBox(b) {
     const r = b.rider; if (!r) return '';
-    return `<div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)}</b><span class="plate">${esc(r.vehicle_no)}</span></div>
+    return `<div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span class="plate">${esc(r.vehicle_no)}</span>${r.bike_model ? `<small>${esc(r.bike_model)}</small>` : ''}</div>
       ${r.phone ? `<a class="round" href="${tel(r.phone)}" aria-label="রাইডারকে কল">${icon('phone')}</a><a class="round g" ${ext} href="${wa('', `আমি VIRA Ride-এ যাচ্ছি (${b.code})\nরাইডার: ${r.name}, ${r.vehicle_no}\n${b.pickup} → ${b.drop_loc}`)}" aria-label="যাত্রার তথ্য শেয়ার">${icon('go')}</a>` : ''}</div>`;
   }
   function headline(b) {

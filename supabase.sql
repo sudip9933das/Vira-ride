@@ -639,3 +639,150 @@ end $$;
 -- ===== শেষ ধাপ: নিজেকে Admin বানান =====
 -- Authentication > Users > Add user (Auto Confirm) করে, নিচের লাইনে নিজের email দিয়ে আলাদা করে Run করুন:
 -- insert into public.admins(user_id) select id from auth.users where email = 'you@gmail.com';
+
+
+-- ===== Rider Pro Features (UPI QR, Wallet Ledger, Daily Target, KYC, Leaderboard, Shift) =====
+alter table public.riders add column if not exists upi_id text;
+alter table public.riders add column if not exists bike_model text;
+alter table public.riders add column if not exists dl_no text;
+alter table public.riders add column if not exists verified boolean not null default false;
+alter table public.riders add column if not exists online_since timestamptz;
+alter table public.riders add column if not exists online_mins_today int not null default 0;
+alter table public.riders add column if not exists online_day date;
+
+alter table public.settings add column if not exists daily_target int not null default 10;
+alter table public.settings add column if not exists daily_bonus int not null default 100;
+alter table public.settings add column if not exists free_wait_mins int not null default 5;
+
+create table if not exists public.commission_payments (
+  id uuid primary key default gen_random_uuid(),
+  rider_id uuid not null references public.riders on delete cascade,
+  amount int not null check (amount > 0),
+  note text,
+  created_at timestamptz not null default now()
+);
+alter table public.commission_payments enable row level security;
+revoke all on public.commission_payments from anon, authenticated;
+
+create or replace function public.rider_update_profile(p_upi text default null, p_bike text default null, p_dl text default null) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'login_needed'; end if;
+  update riders set
+    upi_id = nullif(trim(coalesce(p_upi,'')),''),
+    bike_model = nullif(trim(coalesce(p_bike,'')),''),
+    dl_no = nullif(upper(trim(coalesce(p_dl,''))),'')
+  where id = auth.uid();
+  return found;
+end $$;
+
+create or replace function public.admin_verify_rider(p_rider uuid, p_verified boolean) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  update riders set verified = coalesce(p_verified, false) where id = p_rider;
+  return found;
+end $$;
+
+create or replace function public.admin_record_commission(p_rider uuid, p_amount int, p_note text default null) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 then raise exception 'bad_settings'; end if;
+  insert into commission_payments(rider_id, amount, note) values (p_rider, p_amount, nullif(trim(coalesce(p_note,'')),''));
+  update riders set rev = nextval('public.rev_seq') where id = p_rider;
+  return true;
+end $$;
+
+create or replace function public.rider_set_online(p_on boolean) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare me riders; add_m int := 0; today_d date := (now() at time zone 'Asia/Kolkata')::date;
+begin
+  if not rider_ok() then raise exception 'not_approved'; end if;
+  select * into me from riders where id = auth.uid() for update;
+  if me.online and not p_on and me.online_since is not null then
+    add_m := greatest(0, floor(extract(epoch from (now() - me.online_since)) / 60)::int);
+  end if;
+  update riders set
+    online = p_on,
+    online_since = case when p_on then coalesce(online_since, now()) else null end,
+    online_day = today_d,
+    online_mins_today = case when online_day = today_d then coalesce(online_mins_today, 0) + add_m else add_m end
+  where id = auth.uid();
+  if not p_on and not exists(select 1 from bookings where rider_id=auth.uid() and status in ('accepted','started')) then
+    delete from rider_locations where rider_id=auth.uid(); end if;
+  return true;
+end $$;
+
+create or replace function public.track_booking(p_id uuid, p_token uuid) returns json language sql stable security definer
+set search_path = public as $$
+  select json_build_object('id',b.id,'code',b.code,'status',b.status,'pickup',b.pickup,'drop_loc',b.drop_loc,
+    'pickup_lat',b.pickup_lat,'pickup_lng',b.pickup_lng,'drop_lat',b.drop_lat,'drop_lng',b.drop_lng,'minutes',b.minutes,
+    'km',b.km,'fare',b.fare,'scheduled_at',b.scheduled_at,'created_at',b.created_at,'rating',b.rating,'pay_mode',b.pay_mode,
+    'pay_pref',b.pay_pref,'arrived_at',b.arrived_at,
+    'otp', case when b.status in ('new','forwarded','accepted') then s.otp end,
+    'rider', case when r.id is not null and b.status in ('accepted','started','completed')
+       then json_build_object('name',r.name,'phone', case when b.status <> 'completed' then r.phone end,'vehicle_no',r.vehicle_no,
+         'bike_model',r.bike_model,'verified',r.verified,
+         'lat', case when b.status <> 'completed' then l.lat end, 'lng', case when b.status <> 'completed' then l.lng end,
+         'loc_at', case when b.status <> 'completed' then l.at end) end)
+  from bookings b join booking_secrets s on s.booking_id = b.id left join riders r on r.id = b.rider_id
+    left join rider_locations l on l.rider_id = r.id
+  where b.id = p_id and s.token = p_token $$;
+
+create or replace function public.admin_data() returns json language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return json_build_object(
+    'settings', get_settings(),
+    'customers', coalesce((select json_agg(json_build_object('phone',c.phone,'name',c.name,'created_at',c.created_at,'locked_until',c.locked_until,'failed_attempts',c.failed_attempts) order by c.created_at desc) from customers c), '[]'::json),
+    'campaigns', coalesce((select json_agg(c order by c.created_at desc) from campaigns c), '[]'::json),
+    'commission_payments', coalesce((select json_agg(p order by p.created_at desc) from (select * from commission_payments order by created_at desc limit 500) p), '[]'::json),
+    'riders', coalesce((select json_agg(r order by r.created_at) from riders r), '[]'::json),
+    'bookings', coalesce((select json_agg(x order by x.created_at desc) from (
+        select b.*, s.otp, (select count(*) from booking_skips k where k.booking_id = b.id) as skips
+        from bookings b join booking_secrets s on s.booking_id = b.id
+        where b.status in ('new','forwarded','accepted','started') or b.created_at > now() - interval '31 days'
+        order by b.created_at desc limit 1000) x), '[]'::json));
+end $$;
+
+create or replace function public.rider_home() returns json language plpgsql stable security definer
+set search_path = public as $$
+declare me riders; s settings; tot_comm int; paid_comm int; skips_cnt int; acc_cnt int; mins_t int; today_d date := (now() at time zone 'Asia/Kolkata')::date;
+begin
+  select * into me from riders where id = auth.uid();
+  if me.id is null then return null; end if;
+  select * into s from settings where id=1;
+  select coalesce(sum(commission),0)::int into tot_comm from bookings where rider_id=me.id and status='completed';
+  select coalesce(sum(amount),0)::int into paid_comm from commission_payments where rider_id=me.id;
+  select count(*)::int into skips_cnt from booking_skips where rider_id=me.id;
+  select count(*)::int into acc_cnt from bookings where rider_id=me.id and status in ('accepted','started','completed');
+  mins_t := case when me.online_day = today_d then coalesce(me.online_mins_today,0) else 0 end
+    + case when me.online and me.online_since is not null then greatest(0, floor(extract(epoch from (now() - me.online_since)) / 60)::int) else 0 end;
+  return json_build_object(
+    'me', row_to_json(me),
+    'admin_phone', s.phone,
+    'target', json_build_object('rides', coalesce(s.daily_target,10), 'bonus', coalesce(s.daily_bonus,100), 'free_wait', coalesce(s.free_wait_mins,5)),
+    'wallet', json_build_object('total', tot_comm, 'paid', paid_comm, 'due', greatest(0, tot_comm - paid_comm),
+      'payments', coalesce((select json_agg(x order by x.created_at desc) from (select id, amount, note, created_at from commission_payments where rider_id=me.id order by created_at desc limit 20) x), '[]'::json)),
+    'stats', json_build_object('accepted', acc_cnt, 'skipped', skips_cnt, 'online_mins', mins_t),
+    'leaderboard', coalesce((select json_agg(x) from (
+      select r.name, count(b.id)::int as rides, round(coalesce(avg(b.rating),0)::numeric, 1) as rating, (r.id = me.id) as is_me
+      from riders r join bookings b on b.rider_id = r.id and b.status='completed' and b.completed_at > now() - interval '7 days'
+      where r.approved and not r.blocked
+      group by r.id, r.name order by rides desc, rating desc limit 5) x), '[]'::json),
+    'offers', coalesce((select json_agg(x order by x.created_at) from (
+        select id, code, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, scheduled_at, note, created_at, (offered_to = me.id) is true as direct
+        from bookings b where me.approved and not me.blocked and me.online and b.status='forwarded'
+          and (b.offered_to is null or b.offered_to = me.id)
+          and not exists(select 1 from booking_skips k where k.booking_id=b.id and k.rider_id=me.id)) x), '[]'::json),
+    'active', coalesce((select json_agg(x order by x.started_at nulls last, x.scheduled_at nulls first) from (
+        select id, code, status, customer_name, phone, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, arrived_at, scheduled_at, started_at, note
+        from bookings where me.approved and not me.blocked and rider_id=me.id and status in ('accepted','started')) x), '[]'::json),
+    'history', coalesce((select json_agg(x order by x.completed_at desc) from (
+        select code, pickup, drop_loc, km, fare, commission, pay_mode, rating, completed_at
+        from bookings where rider_id=me.id and status='completed' and completed_at > now() - interval '31 days'
+        order by completed_at desc limit 500) x), '[]'::json));
+end $$;
+
+grant execute on function public.rider_update_profile(text,text,text) to anon, authenticated;
+grant execute on function public.admin_verify_rider(uuid,boolean) to anon, authenticated;
+grant execute on function public.admin_record_commission(uuid,int,text) to anon, authenticated;

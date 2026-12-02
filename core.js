@@ -201,16 +201,46 @@
 
   /* ---------- ইন-অ্যাপ অ্যাড ও পপআপ ইঞ্জিন ---------- */
   const safeUrl = u => /^(https?:|tel:|mailto:)/i.test(String(u || '').trim()) ? String(u).trim() : '';
-  function ytId(u) {
-    const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([A-Za-z0-9_-]{11})/);
-    return m ? m[1] : '';
-  }
   function adMedia(c) {
     const u = safeUrl(c.media_url); if (!u) return '';
-    const yt = ytId(u);
-    if (yt) return `<div class="advideo"><iframe src="https://www.youtube.com/embed/${yt}?rel=0" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
-    if (c.kind === 'video' || /\.(mp4|webm|ogg)(\?|$)/i.test(u)) return `<video class="advideo" src="${esc(u)}" controls playsinline preload="metadata"></video>`;
-    return `<img class="adimg" src="${esc(u)}" alt="${esc(c.title)}">`;
+    const allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write';
+    // 1. Direct video files (MP4, WebM, OGG, MOV) -> True native autoplay (muted for mobile policy + controls)
+    if (/\.(mp4|webm|ogg|m4v|mov)(\?|$)/i.test(u)) {
+      return `<video class="advideo" src="${esc(u)}" autoplay muted loop playsinline controls preload="auto"></video>`;
+    }
+    // 2. YouTube (Watch, Shorts, youtu.be, Embed) -> Autoplay muted
+    const yt = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/))([A-Za-z0-9_-]{11})/);
+    if (yt) {
+      const tall = /youtube\.com\/shorts\//i.test(u) ? ' tall' : '';
+      return `<div class="advideo${tall}"><iframe src="https://www.youtube.com/embed/${yt[1]}?autoplay=1&mute=1&playsinline=1&rel=0&loop=1&playlist=${yt[1]}" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    }
+    // 3. Instagram (Reels, Posts, TV) -> Official Instagram embed
+    const ig = u.match(/instagram\.com\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
+    if (ig) {
+      const kind = ig[1].toLowerCase() === 'reels' ? 'reel' : ig[1].toLowerCase();
+      return `<div class="advideo tall"><iframe src="https://www.instagram.com/${kind}/${ig[2]}/embed/" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    }
+    // 4. Facebook (Videos, Reels, Watch, fb.watch) -> Official Facebook Video Plugin with autoplay
+    if (/(?:facebook\.com|fb\.watch)\//i.test(u)) {
+      const tall = /\/reel\//i.test(u) ? ' tall' : '';
+      return `<div class="advideo${tall}"><iframe src="https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(u)}&show_text=false&autoplay=true&mute=1" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    }
+    // 5. Vimeo -> Autoplay muted
+    const vm = u.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+    if (vm) {
+      return `<div class="advideo"><iframe src="https://player.vimeo.com/video/${vm[1]}?autoplay=1&muted=1&loop=1" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    }
+    // 6. Google Drive video preview
+    const gd = u.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/i);
+    if (gd) {
+      return `<div class="advideo"><iframe src="https://drive.google.com/file/d/${gd[1]}/preview" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
+    }
+    // 7. Standard images
+    if (/\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(u) || c.kind !== 'video') {
+      return `<img class="adimg" src="${esc(u)}" alt="${esc(c.title)}">`;
+    }
+    // 8. Any other website/embed video URL
+    return `<div class="advideo"><iframe src="${esc(u)}" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
   }
   function adCta(c) {
     const u = safeUrl(c.cta_url);

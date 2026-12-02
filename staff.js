@@ -172,9 +172,10 @@
         const d = all.filter(b => b.status === 'completed'), cn = all.filter(b => b.status === 'cancelled'), stars = d.filter(b => b.rating);
         const st = r.blocked ? ['ব্লক', 'cancelled'] : !r.approved ? ['অনুমোদন বাকি', 'new'] : r.online ? ['অনলাইন', 'completed'] : ['অফলাইন', 'off'];
         const id = esc(r.id);
-        return `<article class="card"><div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}</span></div>${chip(st[1], st[0])}</div>
-          <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b><span>কমিশন ${money(sum(d, 'commission'))}</span><span>${stars.length ? '★ ' + (sum(stars, 'rating') / stars.length).toFixed(1) : ''}</span></div>
-          <div class="acts"><a href="${tel(r.phone)}">কল</a><button data-act="user-detail" data-id="rider:${id}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="rider:${id}">⬇ ডাউনলোড</button>${!r.approved || r.blocked ? `<button class="yes" data-act="rider-set" data-id="${id}">${r.blocked ? 'আনব্লক' : 'অনুমোদন দিন'}</button>` : ''}${!r.blocked ? `<button class="red" data-act="block-ask" data-id="${id}">ব্লক</button>` : ''}</div></article>`;
+        const paidC = sum((S.admin.commission_payments || []).filter(p => p.rider_id === r.id), 'amount'), dueC = Math.max(0, sum(d, 'commission') - paidC);
+        return `<article class="card"><div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}${r.bike_model ? ' · ' + esc(r.bike_model) : ''}</span></div>${chip(st[1], st[0])}</div>
+          <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b><span>বকেয়া কমিশন: ${money(dueC)}</span><span>${stars.length ? '★ ' + (sum(stars, 'rating') / stars.length).toFixed(1) : ''}</span></div>
+          <div class="acts"><a href="${tel(r.phone)}">কল</a><button data-act="user-detail" data-id="rider:${id}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="rider:${id}">⬇ ডাউনলোড</button><button data-act="comm-ask" data-id="${id}">💰 কমিশন জমা</button><button data-act="verify-rider" data-id="${id}" data-n="${r.verified ? '0' : '1'}">${r.verified ? 'Unverify' : '✓ Verify'}</button>${!r.approved || r.blocked ? `<button class="yes" data-act="rider-set" data-id="${id}">${r.blocked ? 'আনব্লক' : 'অনুমোদন দিন'}</button>` : ''}${!r.blocked ? `<button class="red" data-act="block-ask" data-id="${id}">ব্লক</button>` : ''}</div></article>`;
       }).join('') : '<div class="empty"><p>কোনো রাইডার পাওয়া যায়নি।</p></div>'}`);
   }
 
@@ -188,7 +189,7 @@
       <label>কোন অ্যাপে দেখাবে?<select id="ad-target">${Object.entries(TGT_L).map(([k, l]) => `<option value="${k}" ${x.target === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>শিরোনাম (Title)<input id="ad-title" required minlength="2" maxlength="120" value="${esc(x.title)}" placeholder="যেমন: পুজো স্পেশাল অফার ₹১০ ছাড়!"></label>
       <label>বিস্তারিত মেসেজ (ঐচ্ছিক)<textarea id="ad-body" rows="3" maxlength="500" placeholder="অফার বা ঘোষণার বিস্তারিত লিখুন…">${esc(x.body || '')}</textarea></label>
-      <label>ছবি বা ভিডিও লিংক (ঐচ্ছিক)<input id="ad-media" type="url" value="${esc(x.media_url || '')}" placeholder="YouTube / MP4 ভিডিও বা ছবির https:// লিংক"></label>
+      <label>ছবি বা ভিডিও লিংক (ঐচ্ছিক)<input id="ad-media" type="url" value="${esc(x.media_url || '')}" placeholder="Instagram, Facebook, YouTube, MP4 বা ছবির লিংক"></label>
       <div class="grid"><label>বাটনের লেখা (ঐচ্ছিক)<input id="ad-ctat" maxlength="40" value="${esc(x.cta_text || '')}" placeholder="যেমন: কল করুন"></label>
       <label>বাটনের লিংক (ঐচ্ছিক)<input id="ad-ctau" value="${esc(x.cta_url || '')}" placeholder="https:// বা tel:+91..."></label></div>
       <div class="grid"><label>শুরুর সময় (ঐচ্ছিক)<input id="ad-start" type="datetime-local" value="${dt(x.starts_at)}"></label>
@@ -298,17 +299,37 @@
       ${trip(b)}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}
       <div class="row"><button class="btn ghost" data-act="skip" data-id="${id}">নেব না</button>${selected || noPreview ? '' : `<button class="btn ghost" data-act="preview" data-id="${id}">ম্যাপ</button>`}<button class="btn grow" data-act="accept" data-id="${id}">Accept করুন</button></div></article>`;
   }
+  const fmtWait = (at, freeM) => {
+    const sec = Math.max(0, Math.floor((Date.now() - new Date(at)) / 1000)), m = Math.floor(sec / 60), s = sec % 60;
+    const t = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    const extra = m >= freeM ? m - freeM + 1 : 0;
+    return [t, extra > 0 ? `+${extra} মিনিট অতিরিক্ত ওয়েটিং` : `${freeM} মিনিট ফ্রি ওয়েটিং`, extra > 0];
+  };
   function activeCard(b) {
     const id = esc(b.id), on = b.status === 'started', k = on ? 'drop' : 'pickup';
+    const me = S.rider && S.rider.me, freeW = (S.rider && S.rider.target && S.rider.target.free_wait) || 5;
+    const qrChips = !on ? `<div class="qmsgs">${['আমি ২ মিনিটে আসছি।', 'আমি পিকআপ পয়েন্টে দাঁড়িয়ে আছি।', 'দয়া করে কল রিসিভ করুন।'].map(m =>
+      `<a ${ext} href="${wa(b.phone, `VIRA Ride (${b.code}): ${m}`)}">${m.replace('।', '')}</a>`).join('')}</div>` : '';
+    const waitBox = !on && b.arrived_at ? (() => { const [t, note, over] = fmtWait(b.arrived_at, freeW); return `<div class="waitbox ${over ? 'over' : ''}" data-wait="${esc(b.arrived_at)}" data-free="${freeW}">⏱️ অপেক্ষা: <b>${t}</b> <small>${note}</small></div>`; })() : '';
+    const qrBtn = on && me && me.upi_id ? `<button class="btn ghost big" data-act="show-qr" data-id="${id}">📲 কাস্টমারকে UPI QR দেখান (${money(b.fare)})</button>` : '';
     return `<article class="card active"><div class="head"><b>${esc(b.code)}</b>${chip(b.status, on ? 'রাইড চলছে' : b.arrived_at ? 'কাস্টমারের OTP নিন' : 'পিকআপে যান')}</div>
       ${person(b.customer_name, b.phone, `নমস্কার, আমি VIRA Ride-এর রাইডার। বুকিং ${b.code}`)}
+      ${qrChips}${waitBox}
       ${trip(b)}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${meta(b)}
       <a class="btn dark" ${ext} href="${directions(b, k)}">${icon('go')} ${on ? 'গন্তব্যে' : 'পিকআপে'} ন্যাভিগেশন</a>
-      ${on ? `<p class="center bigfare">কাস্টমার থেকে নিন <b>${money(b.fare)}</b></p><div class="row"><button class="btn grow" data-act="finish" data-id="${id}" data-n="cash">ক্যাশ পেয়েছি</button><button class="btn grow" data-act="finish" data-id="${id}" data-n="upi">UPI পেয়েছি</button></div>`
+      ${on ? `<p class="center bigfare">কাস্টমার থেকে নিন <b>${money(b.fare)}</b></p>${qrBtn}<div class="row"><button class="btn grow" data-act="finish" data-id="${id}" data-n="cash">ক্যাশ পেয়েছি</button><button class="btn grow" data-act="finish" data-id="${id}" data-n="upi">UPI পেয়েছি</button></div>`
         : `${b.arrived_at ? '' : `<button class="btn big" data-act="arrived" data-id="${id}">পিকআপে পৌঁছে গেছি</button>`}<form class="otpform" data-form="start" data-id="${id}"><input id="otp-${id}" data-keep inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="OTP" aria-label="কাস্টমারের OTP"><button class="btn">রাইড শুরু</button></form>
         <button class="link red" data-act="release-ask" data-id="${id}">এই রাইড ছেড়ে দিন</button>`}
       <button class="btn danger big" data-act="sos">${icon('alert')} SOS</button></article>`;
   }
+  setInterval(() => {
+    document.querySelectorAll('[data-wait]').forEach(el => {
+      const [t, note, over] = fmtWait(el.dataset.wait, Number(el.dataset.free) || 5);
+      el.classList.toggle('over', over);
+      const b = el.querySelector('b'), s = el.querySelector('small');
+      if (b) b.textContent = t; if (s) s.textContent = note;
+    });
+  }, 1000);
 
   function riderHome() {
     const me = S.rider.me, t = S.rider.history.filter(b => today(b.completed_at));
@@ -331,6 +352,7 @@
       html: `<div class="float-top"><span class="tip">আজ আয় ${money(sum(t, 'fare') - sum(t, 'commission'))} · ${t.length} রাইড</span>${alertBtn()}</div><section class="sheet tall">
         ${V.ads ? V.ads.tickerHtml() : ''}
         <button class="online ${me.online ? 'on' : ''}" data-act="online" data-id="${me.online ? 0 : 1}" aria-pressed="${me.online}"><span><b>${me.online ? 'আপনি অনলাইন' : 'আপনি অফলাইন'}</b><small>${me.online ? 'নতুন রাইড এলে জানানো হবে' : 'রাইড পেতে এখানে চাপুন'}</small></span><i></i></button>
+        ${(() => { const tg = S.rider.target || { rides: 10, bonus: 100 }, pct = Math.min(100, Math.round(t.length * 100 / Math.max(1, tg.rides))); return `<div class="goal ${t.length >= tg.rides ? 'done' : ''}"><div class="head" style="margin-bottom:6px"><b>🎯 আজকের টার্গেট: ${t.length}/${tg.rides} রাইড</b><span>${t.length >= tg.rides ? '🎉 ' + money(tg.bonus) + ' আনলক!' : money(tg.bonus) + ' বোনাস'}</span></div><i><u style="width:${pct}%"></u></i></div>`; })()}
         ${V.ads ? V.ads.bannersHtml() : ''}
         ${tracking && gpsBad ? '<p class="warn">Location বন্ধ। Permission দিন, না হলে কাস্টমার ও অ্যাডমিন আপনাকে ম্যাপে দেখতে পাবেন না।</p>' : ''}
         ${active.map(activeCard).join('')}
@@ -351,12 +373,35 @@
     const me = S.rider.me;
     if (!me.approved || me.blocked) return gate('রাইডার', `<div class="empty"><h2>${me.blocked ? 'অ্যাকাউন্ট বন্ধ আছে' : 'অ্যাডমিনের অনুমোদনের অপেক্ষায়'}</h2><a class="btn" href="${tel(S.rider.admin_phone)}">অ্যাডমিনকে কল করুন</a><button class="btn ghost" data-act="logout">লগআউট</button></div>`);
     const H = S.rider.history, t = H.filter(b => today(b.completed_at));
-    if (S.riderTab === 'earn') return page('আমার আয়', `<h2>আজ</h2>${stats([[t.length, 'রাইড'], [money(sum(t, 'fare')), 'ভাড়া'], [money(sum(t, 'fare') - sum(t, 'commission')), 'আপনার']])}
-      <h2>গত ৩১ দিন</h2>${stats([[H.length, 'রাইড'], [money(sum(H, 'fare') - sum(H, 'commission')), 'আপনার'], [money(sum(H, 'commission')), 'কমিশন']])}
-      ${H.slice(0, 50).map(b => `<div class="mini"><span><b>${esc(b.pickup)} → ${esc(b.drop_loc)}</b><small>${when(b.completed_at)} · ${esc(b.km)} km · ${b.pay_mode === 'upi' ? 'UPI' : 'ক্যাশ'}${b.rating ? ' · ' + '★'.repeat(b.rating) : ''}</small></span><b>${money(b.fare)}</b></div>`).join('') || '<p class="hint center">এখনো কোনো রাইড শেষ হয়নি।</p>'}`);
-    if (S.riderTab === 'profile') return page('প্রোফাইল', `<div class="card center"><div class="ava lg">${esc(me.name[0])}</div><h2>${esc(me.name)}</h2><p>${esc(me.phone)}</p><span class="plate">${esc(me.vehicle_no)}</span></div>
+    if (S.riderTab === 'earn') {
+      const w = S.rider.wallet || { total: 0, paid: 0, due: 0, payments: [] }, tg = S.rider.target || { rides: 10, bonus: 100 };
+      const cashT = sum(t.filter(b => b.pay_mode !== 'upi'), 'fare'), upiT = sum(t.filter(b => b.pay_mode === 'upi'), 'fare');
+      const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); const x = H.filter(b => new Date(b.completed_at).toDateString() === d.toDateString()); return { l: d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' }), n: x.length, f: sum(x, 'fare') - sum(x, 'commission') }; });
+      const maxD = Math.max(1, ...days.map(d => d.f)), lb = S.rider.leaderboard || [];
+      return page('আমার আয়', `<h2>আজকের হিসাব</h2>${stats([[t.length, 'রাইড'], [money(sum(t, 'fare') - sum(t, 'commission')), 'আপনার আয়'], [money(cashT) + ' / ' + money(upiT), 'ক্যাশ / UPI']])}
+        <div class="card"><b>🎯 দৈনিক টার্গেট (${t.length}/${tg.rides} রাইড)</b><small>টার্গেট পূরণে ${money(tg.bonus)} বোনাস</small><div class="goal" style="margin:8px 0 0;padding:0;background:none;border:0"><i><u style="width:${Math.min(100, Math.round(t.length * 100 / Math.max(1, tg.rides)))}%"></u></i></div></div>
+        <h2>কমিশন ওয়ালেট</h2>${stats([[money(w.total), 'মোট কমিশন'], [money(w.paid), 'জমা দেওয়া'], [money(w.due), 'বকেয়া বাকি', w.due > 0]])}
+        ${w.payments && w.payments.length ? `<div class="card"><b>সাম্প্রতিক কমিশন জমা</b>${w.payments.slice(0, 5).map(p => `<div class="placeline"><b>${money(p.amount)}</b><small>${when(p.created_at)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>`).join('')}</div>` : ''}
+        <h2>গত ৭ দিনের আয়</h2><div class="card chart">${days.map(d => `<div><span>${d.l}</span><i><u style="width:${d.f / maxD * 100}%"></u></i><b>${money(d.f)} · ${d.n}</b></div>`).join('')}</div>
+        ${lb.length ? `<h2>🏆 সাপ্তাহিক টপ রাইডার</h2><div class="card">${lb.map((x, i) => `<div class="placeline"><span>${['🥇', '🥈', '🥉'][i] || (i + 1) + '.'}</span><b>${esc(x.name)}${x.is_me ? ' (আপনি)' : ''}</b><small>${x.rides} রাইড${x.rating ? ' · ★' + x.rating : ''}</small></div>`).join('')}</div>` : ''}
+        <h2>রাইড হিস্ট্রি (${H.length})</h2>
+        ${H.slice(0, 50).map(b => `<div class="mini"><span><b>${esc(b.pickup)} → ${esc(b.drop_loc)}</b><small>${when(b.completed_at)} · ${esc(b.km)} km · ${b.pay_mode === 'upi' ? 'UPI' : 'ক্যাশ'}${b.rating ? ' · ' + '★'.repeat(b.rating) : ''}</small></span><b>${money(b.fare)}</b></div>`).join('') || '<p class="hint center">এখনো কোনো রাইড শেষ হয়নি।</p>'}`);
+    }
+    if (S.riderTab === 'profile') {
+      const st = S.rider.stats || { accepted: 0, skipped: 0, online_mins: 0 };
+      const totReq = st.accepted + st.skipped, accPct = totReq ? Math.round(st.accepted * 100 / totReq) + '%' : '100%';
+      const rated = H.filter(b => b.rating), avgR = rated.length ? '★ ' + (sum(rated, 'rating') / rated.length).toFixed(1) : 'নতুন';
+      const hrs = Math.floor((st.online_mins || 0) / 60), mns = (st.online_mins || 0) % 60;
+      return page('প্রোফাইল', `<div class="card center"><div class="ava lg">${esc(me.name[0])}</div><h2>${esc(me.name)} ${me.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</h2><p>${esc(me.phone)}</p><span class="plate">${esc(me.vehicle_no)}</span>${me.bike_model ? `<p class="hint">${esc(me.bike_model)}</p>` : ''}</div>
+      ${stats([[hrs + 'ঘ ' + mns + 'মি', 'আজ অনলাইন'], [avgR, 'গড় রেটিং'], [accPct, 'অ্যাক্সেপ্ট রেট']])}
+      <form class="card" data-form="rpro"><h2 style="margin-bottom:10px">UPI ও ডকুমেন্ট (KYC)</h2>
+        <label>আপনার UPI ID (অটো QR কোডের জন্য)<input id="rp-upi" data-keep value="${esc(me.upi_id || '')}" placeholder="যেমন: name@ybl বা 9876543210@upi"></label>
+        <label>বাইকের মডেল ও রঙ<input id="rp-bike" data-keep maxlength="60" value="${esc(me.bike_model || '')}" placeholder="যেমন: Honda Shine (Black)"></label>
+        <label>ড্রাইভিং লাইসেন্স নম্বর<input id="rp-dl" data-keep maxlength="30" value="${esc(me.dl_no || '')}" placeholder="যেমন: WB34-2021004512"></label>
+        <button class="btn big">তথ্য সেভ করুন</button></form>
       <div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
       <a class="btn big pad" href="${tel(S.rider.admin_phone)}">অ্যাডমিনকে কল</a><div class="row pad">${alertBtn()}<button class="btn ghost" data-act="logout">লগআউট</button></div>`);
+    }
     return riderHome();
   };
   V.polls.rider = { ms: 6000, run: async () => {
@@ -428,6 +473,14 @@
     'block-ask': id => confirmBox('এই রাইডারকে ব্লক করবেন?', 'ব্লক', 'block', id),
     block: id => act('admin', 'admin_set_rider', { p_rider: id, p_approved: true, p_blocked: true }, 'ব্লক হলো'),
     'rider-set': id => { const r = riderOf(id); return act('admin', 'admin_set_rider', { p_rider: id, p_approved: true, p_blocked: false }, r && r.blocked ? 'রাইডার আনব্লক হয়েছে' : 'রাইডার অনুমোদিত'); },
+    'verify-rider': (id, el) => act('admin', 'admin_verify_rider', { p_rider: id, p_verified: el.dataset.n === '1' }, el.dataset.n === '1' ? 'রাইডার Verified হয়েছে ✓' : 'Verification সরানো হয়েছে'),
+    'comm-ask': id => { const r = riderOf(id); if (!r) return; modal(`<h3>${esc(r.name)} : কমিশন জমা</h3><form data-form="comm" data-id="${esc(id)}"><label>জমা টাকার পরিমাণ (₹)<input id="cm-amt" type="number" min="1" step="1" required placeholder="যেমন: 100"></label><label>নোট (ঐচ্ছিক)<input id="cm-note" maxlength="100" placeholder="ক্যাশ / UPI"></label><button class="btn big">জমা সেভ করুন</button></form>`); },
+    'show-qr': id => {
+      const b = S.rider && S.rider.active.find(x => x.id === id), me = S.rider && S.rider.me;
+      if (!b || !me || !me.upi_id) return;
+      const upiUrl = `upi://pay?pa=${encodeURIComponent(me.upi_id)}&pn=${encodeURIComponent(me.name)}&am=${encodeURIComponent(b.fare)}&cu=INR&tn=${encodeURIComponent('VIRA ' + b.code)}`;
+      modal(`<div class="center"><h3>UPI পেমেন্ট QR</h3><p class="bigfare" style="margin:4px 0"><b>${money(b.fare)}</b></p><img class="qrim" src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(upiUrl)}" alt="UPI QR"><p class="hint">UPI ID: <b>${esc(me.upi_id)}</b><br>GPay / PhonePe / Paytm দিয়ে স্ক্যান করুন</p></div><button class="btn big" data-act="finish" data-id="${esc(id)}" data-n="upi">UPI পেয়েছি · রাইড শেষ</button>`);
+    },
     phonebook: () => V.startPhone(),
     'place-add': () => V.openPin('place'),
     'place-ask': id => { const p = S.admin && S.admin.settings.places[id]; if (!p) return; confirmBox(`"${esc(p.n)}" মুছবেন?`, 'মুছুন', 'place-del', id); },
@@ -459,6 +512,8 @@
     rider: async () => { await api.login('rider', val('l-email'), val('l-pass')); S.rider = null; S.seen = null; await refresh(); },
     register: async () => { const p = profile(); if (!(await api.hasSession('rider'))) await api.register(val('l-email'), val('l-pass')); await api.rpc('rider', 'rider_register', p); await refresh(); },
     profile: async () => { await api.rpc('rider', 'rider_register', profile()); await refresh(); },
+    rpro: () => act('rider', 'rider_update_profile', { p_upi: val('rp-upi'), p_bike: val('rp-bike'), p_dl: val('rp-dl') }, 'প্রোফাইল ও UPI সেভ হয়েছে!'),
+    comm: form => act('admin', 'admin_record_commission', { p_rider: form.dataset.id, p_amount: Math.round(Number(val('cm-amt'))), p_note: val('cm-note') }, 'কমিশন জমা রেকর্ড হয়েছে!'),
     start: async form => { const id = form.dataset.id; await act('rider', 'rider_start', { p_id: id, p_otp: val('otp-' + id) }); },
     campaign: form => act('admin', 'admin_save_campaign', {
       p_id: form.dataset.id || null, p_title: val('ad-title'), p_body: val('ad-body') || null,
