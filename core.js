@@ -134,27 +134,94 @@
     }
   }
 
-  /* ---------- Alerts ---------- */
-  let actx;
+  /* ---------- Alerts, 10 Ringtones, Volume, Wake Lock & Web Push ---------- */
+  let actx, wakeObj = null, pushSynced = false;
   const alertsOn = () => ls.get('vira_alerts') === '1';
+  const wakeOn = () => ls.get('vira_wake') !== '0';
+  const getTune = () => ls.get('vira_tune') || 'classic';
+  const getVol = () => { const v = Number(ls.get('vira_vol')); return Number.isFinite(v) && ls.get('vira_vol') !== null ? Math.max(0, Math.min(100, v)) : 85; };
+  const TUNES = [
+    ['classic', 'ক্লাসিক অ্যালার্ট', [[990,0,.18,'square'],[990,.24,.18,'square'],[1320,.48,.22,'square'],[990,.85,.18,'square'],[990,1.09,.18,'square'],[1320,1.33,.24,'square']]],
+    ['bell', 'ট্যাক্সি বেল', [[1318,0,.35,'sine'],[1568,.18,.35,'sine'],[2093,.38,.55,'sine'],[1318,1.0,.35,'sine'],[1568,1.18,.35,'sine'],[2093,1.38,.55,'sine']]],
+    ['siren', 'অ্যাক্সপ্রেস সাইরেন', [[660,0,.22,'sawtooth'],[880,.22,.22,'sawtooth'],[1100,.44,.26,'sawtooth'],[880,.72,.22,'sawtooth'],[660,.96,.22,'sawtooth'],[1100,1.22,.32,'sawtooth']]],
+    ['chime', 'মেলোডি চাইম', [[523,0,.16,'triangle'],[659,.15,.16,'triangle'],[784,.3,.16,'triangle'],[1046,.45,.32,'triangle'],[784,.82,.16,'triangle'],[1046,.98,.38,'triangle']]],
+    ['radar', 'রাডার পিং', [[1480,0,.12,'sine'],[1480,.18,.28,'sine'],[1480,.75,.12,'sine'],[1480,.93,.28,'sine'],[1760,1.3,.32,'sine']]],
+    ['horn', 'বাইক হর্ন', [[440,0,.2,'sawtooth'],[554,0,.2,'sawtooth'],[440,.28,.35,'sawtooth'],[554,.28,.35,'sawtooth'],[440,.85,.2,'sawtooth'],[554,.85,.2,'sawtooth']]],
+    ['urgent', 'হাই অ্যালার্ট', [[1200,0,.1,'square'],[1500,.12,.1,'square'],[1200,.24,.1,'square'],[1500,.36,.1,'square'],[1800,.52,.22,'square'],[1200,.88,.1,'square'],[1500,1.0,.1,'square'],[1800,1.12,.26,'square']]],
+    ['digital', 'ডিজিটাল রিং', [[880,0,.14,'sine'],[1174,.14,.14,'sine'],[1397,.28,.24,'sine'],[880,.68,.14,'sine'],[1174,.82,.14,'sine'],[1397,.96,.28,'sine']]],
+    ['soft', 'সফট টোন', [[440,0,.38,'sine'],[554,.2,.38,'sine'],[659,.4,.48,'sine'],[880,.72,.52,'sine']]],
+    ['retro', 'রেট্রো গেম', [[523,0,.1,'square'],[659,.1,.1,'square'],[784,.2,.1,'square'],[1046,.3,.16,'square'],[784,.5,.1,'square'],[1046,.62,.28,'square']]]
+  ];
   function unlock() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { /* no audio */ } }
   document.addEventListener('pointerdown', unlock, { passive: true });
+  function playTune(id, volPct) {
+    const v = (volPct != null ? volPct : getVol()) / 100;
+    if (v <= 0) return;
+    const item = TUNES.find(x => x[0] === (id || getTune())) || TUNES[0];
+    try {
+      unlock();
+      item[2].forEach(([freq, delay, dur, type]) => {
+        const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + delay;
+        o.type = type || 'sine'; o.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(.0001, at);
+        g.gain.exponentialRampToValueAtTime(Math.max(.01, .45 * v), at + .02);
+        g.gain.exponentialRampToValueAtTime(.0001, at + dur);
+        o.connect(g).connect(actx.destination); o.start(at); o.stop(at + dur + .03);
+      });
+    } catch (e) { /* no audio */ }
+  }
+  async function syncWake() {
+    try {
+      if (!navigator.wakeLock) return;
+      if (alertsOn() && wakeOn() && !document.hidden && (APP === 'admin' || APP === 'rider')) {
+        if (!wakeObj) { wakeObj = await navigator.wakeLock.request('screen'); wakeObj.addEventListener('release', () => { wakeObj = null; }); }
+      } else if (wakeObj) { await wakeObj.release(); wakeObj = null; }
+    } catch (e) { /* ignore */ }
+  }
+  function b64ToU8(s) {
+    const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...b].map(c => c.charCodeAt(0)));
+  }
+  async function syncPush(interactive) {
+    if (DEMO || (APP !== 'admin' && APP !== 'rider')) return false;
+    const pub = (window.VIRA_CONFIG || {}).VAPID_PUBLIC_KEY;
+    if (!pub || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    try {
+      if (interactive && window.Notification && Notification.permission === 'default') await Notification.requestPermission();
+      if (!window.Notification || Notification.permission !== 'granted') return false;
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(pub) });
+      const j = sub.toJSON();
+      if (j && j.endpoint && j.keys && j.keys.p256dh && j.keys.auth) {
+        await api.rpc(APP, 'save_push_sub', { p_role: APP, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+        pushSynced = true;
+        return true;
+      }
+    } catch (e) { /* ignore if not logged in yet */ }
+    return false;
+  }
+  function openTunesModal() {
+    const cur = getTune(), vol = getVol(), wk = wakeOn(), pushOk = window.Notification && Notification.permission === 'granted' && pushSynced;
+    modal(`<h3>🎵 অ্যালার্ট টিউন ও সাউন্ড</h3>
+      <div class="card" style="margin:8px 0">
+        <div class="head" style="margin-bottom:6px"><b>🔊 সাউন্ড ভলিউম</b><b id="vol-pct">${vol}%</b></div>
+        <input id="vol-rng" type="range" min="0" max="100" step="5" value="${vol}" style="width:100%;accent-color:var(--y)">
+        <label class="check" style="margin-top:8px"><input type="checkbox" id="wk-on" ${wk ? 'checked' : ''} data-act="toggle-wake"> অ্যাপ খোলা থাকলে স্ক্রিন চালু রাখুন (Wake Lock)</label>
+      </div>
+      <div style="display:grid;gap:6px;margin:10px 0">${TUNES.map(([id, name]) =>
+        `<div class="placeline" style="padding:8px 10px;border:1.5px solid ${cur === id ? 'var(--ink)' : 'var(--line)'};border-radius:12px;background:${cur === id ? '#fff8d6' : 'transparent'}"><button type="button" style="flex:1;text-align:left;font-weight:700;color:var(--ink)" data-act="pick-tune" data-id="${id}">${cur === id ? '✓ ' : ''}${name}</button><button type="button" class="pill" data-act="test-tune" data-id="${id}">▶ শুনুন</button></div>`).join('')}</div>
+      <button class="btn big" data-act="push-enable">${pushOk ? '✓ ব্যাকগ্রাউন্ড Push চালু আছে (রিফ্রেশ)' : '📲 স্ক্রিন অফ থাকলেও অ্যালার্ট চালু করুন'}</button>
+      <button class="btn ghost big" data-act="close">বন্ধ করুন</button>`);
+  }
   function ring(title, body) {
     S.lastRing = Date.now();
     if (!alertsOn()) return;
-    try {
-      unlock();
-      [0, .25, .5, .9, 1.150, 1.400].forEach((t, i) => {
-        const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + t;
-        o.type = 'square'; o.frequency.value = i % 3 === 2 ? 1320 : 990;
-        g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.35, at + .02); g.gain.exponentialRampToValueAtTime(.0001, at + .2);
-        o.connect(g).connect(actx.destination); o.start(at); o.stop(at + .22);
-      });
-    } catch (e) { /* no audio */ }
+    playTune();
     try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 500]); } catch (e) { /* ignore */ }
     try {
       if (window.Notification && Notification.permission === 'granted' && navigator.serviceWorker)
-        navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'icon-192.png', tag: 'vira', renotify: true })).catch(() => {});
+        navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: APP === 'admin' ? 'icon-admin-192.png' : 'icon-rider-192.png', tag: 'vira', renotify: true })).catch(() => {});
     } catch (e) { /* ignore */ }
   }
   function watch(ids, title) {
@@ -165,8 +232,10 @@
     }
     const appTitle = APP === 'admin' ? 'VIRA Admin' : APP === 'rider' ? 'VIRA Rider' : 'VIRA Ride';
     document.title = (ids.length ? `(${ids.length}) ` : '') + appTitle;
+    if (alertsOn() && !pushSynced) syncPush(false);
+    syncWake();
   }
-  const alertBtn = () => `<button class="pill ${alertsOn() ? 'on' : 'pulse'}" data-act="alerts">${icon('bell')} অ্যালার্ট ${alertsOn() ? 'চালু' : 'চালু করুন'}</button>`;
+  const alertBtn = () => `<div style="display:inline-flex;gap:6px;align-items:center"><button class="pill ${alertsOn() ? 'on' : 'pulse'}" data-act="alerts">${icon('bell')} অ্যালার্ট ${alertsOn() ? 'চালু' : 'চালু করুন'}</button><button class="pill" data-act="tunes" aria-label="অ্যালার্ট টিউন ও সাউন্ড">🎵</button></div>`;
   /* ---------- ইউনিক UI সাউন্ড ইফেক্ট (Booking / Accept / Arrived / Done) ---------- */
   const SFX = {
     booked:   [[523.25, 0, .14, 'triangle'], [659.25, .11, .14, 'triangle'], [783.99, .22, .16, 'triangle'], [1046.5, .34, .34, 'sine']],
@@ -215,8 +284,24 @@
     back: () => { if (history.length > 1) history.back(); else go(APP_HOME); },
     alerts: async () => {
       const on = !alertsOn(); ls.set('vira_alerts', on ? '1' : '0');
-      if (on) { unlock(); ring('VIRA অ্যালার্ট চালু', 'নতুন বুকিং এলে এভাবে বাজবে'); try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); } catch (e) { /* blocked */ } }
+      if (on) {
+        unlock(); ring('VIRA অ্যালার্ট চালু', 'নতুন বুকিং এলে এভাবে বাজবে');
+        const ok = await syncPush(true);
+        syncWake();
+        if (ok) toast('ব্যাকগ্রাউন্ড Push অ্যালার্ট চালু হয়েছে!');
+      } else { syncWake(); }
       render();
+    },
+    tunes: () => openTunesModal(),
+    'pick-tune': id => { ls.set('vira_tune', id); playTune(id); openTunesModal(); toast('টিউন সেভ হয়েছে!'); },
+    'test-tune': id => { playTune(id); },
+    'toggle-wake': (id, el) => { ls.set('vira_wake', el.checked ? '1' : '0'); syncWake(); toast(el.checked ? 'স্ক্রিন চালু রাখা অন হয়েছে' : 'স্ক্রিন চালু রাখা বন্ধ হয়েছে'); },
+    'push-enable': async () => {
+      ls.set('vira_alerts', '1');
+      const ok = await syncPush(true);
+      syncWake();
+      toast(ok ? 'ব্যাকগ্রাউন্ড Push অ্যালার্ট চালু হয়েছে!' : 'নোটিফিকেশন পারমিশন দিন ও লগইন থাকুন');
+      openTunesModal();
     },
     sos: () => modal(`<h3>জরুরি সাহায্য</h3><a class="btn danger big" href="tel:112">112 : পুলিশ / ইমার্জেন্সি</a><a class="btn big" href="${tel(S.settings.phone)}">VIRA-কে কল করুন</a><a class="btn wa big" ${ext} href="${wa(S.settings.phone, 'SOS! আমার সাহায্য দরকার। আমার location পাঠাচ্ছি।')}">WhatsApp-এ SOS</a><p class="note">WhatsApp খুলে 📎 → Location পাঠান।</p>`)
   };
@@ -331,7 +416,14 @@
     });
     window.addEventListener('storage', () => { if (DEMO && V.polls[route()]) refresh(); });
     window.addEventListener('resize', () => { if (document.body.classList.contains('mapmode') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) render(); });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); syncWake(); } });
+    document.addEventListener('input', e => {
+      if (e.target.id === 'vol-rng') {
+        const v = Number(e.target.value); ls.set('vira_vol', String(v));
+        const p = $('#vol-pct'); if (p) p.textContent = v + '%';
+      }
+    });
+    document.addEventListener('change', e => { if (e.target.id === 'vol-rng') playTune(); });
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not allowed here */ }
     entered(); render();
     const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 950);

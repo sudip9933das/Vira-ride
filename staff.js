@@ -400,7 +400,7 @@
       const [t, note, over] = fmtWait(el.dataset.wait, Number(el.dataset.free) || 5);
       el.classList.toggle('over', over);
       const b = el.querySelector('b'), s = el.querySelector('small');
-      if (b) b.textContent = t; if (s) s.textContent = note;
+      if (b) b.textContent = t; if (s) s.textContent = V.tr ? V.tr(note) : note;
     });
     // Admin 10s auto-broadcast -> 70s (1m10s) escalation back to Admin for final 50s decision
     if (V.APP === 'admin' && S.admin && S.admin.bookings) {
