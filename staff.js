@@ -57,7 +57,8 @@
   function adminBookings() {
     const B = S.admin.bookings, done = B.filter(b => b.status === 'completed' && today(b.completed_at)), fresh = B.filter(b => b.status === 'new').length;
     const list = B.filter(FILTERS[S.filter][1]).slice(0, 100);
-    return page('বুকিং', `<div class="bar2">${alertBtn()}<div style="display:flex;gap:6px"><button class="pill" data-act="go-ads">📢 অ্যাড</button><button class="pill solid" data-act="phonebook">＋ ফোন বুকিং</button></div></div>
+    const openTk = (S.admin.tickets || []).filter(t => t.status !== 'resolved').length;
+    return page('বুকিং', `<div class="bar2">${alertBtn()}<div style="display:flex;gap:6px"><button class="pill ${openTk ? 'on' : ''}" data-act="go-sup">🎧${openTk ? ' ' + openTk : ''}</button><button class="pill" data-act="go-ads">📢 অ্যাড</button><button class="pill solid" data-act="phonebook">＋ ফোন</button></div></div>
       ${stats([[B.filter(b => today(b.created_at)).length, 'আজ বুকিং'], [fresh, 'নতুন', fresh], [activeRiders().filter(r => r.online).length, 'অনলাইন রাইডার'], [money(sum(done, 'fare')), 'আজ ভাড়া'], [money(sum(done, 'commission')), 'আজ কমিশন'], [done.length, 'আজ শেষ']])}
       <div class="filters">${Object.keys(FILTERS).map(k => `<button data-act="filter" data-id="${k}" class="${S.filter === k ? 'on' : ''}">${FILTERS[k][0]} <i>${B.filter(FILTERS[k][1]).length}</i></button>`).join('')}</div>
       ${list.length ? list.map(adminCard).join('') : '<div class="empty"><p>এখানে কোনো বুকিং নেই।</p></div>'}`, '<span class="role">অ্যাডমিন</span>');
@@ -208,9 +209,23 @@
       <button class="btn big">${x.id ? 'আপডেট করুন' : 'পাবলিশ করুন'}</button></form>`);
   }
   function adminReport() {
-    const adsMode = S.repTab === 'ads', tgMode = S.repTab === 'targets';
-    const C = S.admin.campaigns || [], TG = S.admin.targets || [];
-    const tabs = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="reptab" data-id="report" class="${!adsMode && !tgMode ? 'on' : ''}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড (${C.filter(c => c.active).length})</button><button type="button" data-act="reptab" data-id="targets" class="${tgMode ? 'on' : ''}">🎯 টার্গেট (${TG.filter(x => x.active).length})</button></div>`;
+    const adsMode = S.repTab === 'ads', tgMode = S.repTab === 'targets', supMode = S.repTab === 'support';
+    const C = S.admin.campaigns || [], TG = S.admin.targets || [], TK = S.admin.tickets || [];
+    const openTk = TK.filter(t => t.status !== 'resolved').length;
+    const tabs = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="reptab" data-id="report" class="${!adsMode && !tgMode && !supMode ? 'on' : ''}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড</button><button type="button" data-act="reptab" data-id="targets" class="${tgMode ? 'on' : ''}">🎯 টার্গেট</button><button type="button" data-act="reptab" data-id="support" class="${supMode ? 'on' : ''}">🎧 সাপোর্ট${openTk ? ' (' + openTk + ')' : ''}</button></div>`;
+    if (supMode) {
+      const TK_ST = { open: ['খোলা', 'new'], in_progress: ['দেখা হচ্ছে', 'forwarded'], resolved: ['সমাধান হয়েছে', 'completed'] };
+      return page('সাপোর্ট ইনবক্স', `${tabs}
+        ${stats([[TK.length, 'মোট টিকিট'], [openTk, 'সমাধান বাকি', openTk], [TK.length - openTk, 'সমাধান হয়েছে']])}
+        ${TK.length ? TK.map(t => {
+          const st = TK_ST[t.status] || TK_ST.open, id = esc(t.id);
+          return `<article class="card ${t.status === 'open' ? 'b-new' : ''}"><div class="head"><span><b>${esc(t.ticket_no)} · ${t.role === 'rider' ? '🏍️ রাইডার' : '👤 কাস্টমার'}</b><small>${when(t.created_at)}${t.booking_code ? ' · ' + esc(t.booking_code) : ''}</small></span>${chip(st[1], st[0])}</div>
+            ${person(t.user_name, t.user_phone, `নমস্কার, VIRA Ride সাপোর্ট টিম থেকে বলছি (${t.ticket_no})।`)}
+            <p class="note"><b>বিষয়:</b> ${esc(t.category)}</p><p class="note">${esc(t.message)}</p>
+            ${t.admin_reply ? `<div class="warn"><b>আপনার উত্তর:</b> ${esc(t.admin_reply)}</div>` : ''}
+            <div class="acts"><button class="yes" data-act="tk-reply" data-id="${id}">💬 উত্তর দিন / সমাধান করুন</button></div></article>`;
+        }).join('') : '<div class="empty"><p>কোনো সাপোর্ট অভিযোগ নেই।</p></div>'}`);
+    }
     if (tgMode) {
       return page('রাইডার টার্গেট', `${tabs}
         <button class="btn big pad" data-act="tg-new">＋ নতুন রাইডার টার্গেট তৈরি করুন</button>
@@ -252,6 +267,10 @@
       <label>VIRA ফোন<input id="c-ph" data-keep inputmode="numeric" maxlength="10" value="${esc(s.phone)}" required></label>
       <label class="check"><input type="checkbox" id="c-auto" data-keep ${s.auto_forward ? 'checked' : ''}> অটো-ফরওয়ার্ড: নতুন বুকিং সাথে সাথে সব রাইডারের কাছে যাবে</label>
       <button class="btn big">সেভ করুন</button></form>
+      <h2>🎁 রেফারেল অফার সেটিং</h2><form class="card" data-form="refset">
+        <label class="check"><input type="checkbox" id="rf-on" data-keep ${s.ref_enabled !== false ? 'checked' : ''}> কাস্টমার অ্যাপে রেফারেল অফার চালু রাখুন</label>
+        <label>রেফার ছাড়ের পরিমাণ (₹)<input id="rf-amt" data-keep type="number" min="0" max="500" step="1" value="${esc(s.ref_discount ?? 10)}" required></label>
+        <button class="btn big">রেফার সেটিং সেভ করুন</button></form>
       <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
         <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button></div>
       <p class="note pad">${V.geo.trial ? '⚠️ ম্যাপ এখন পরীক্ষামূলক ফ্রি সার্ভারে চলছে। ব্যবসা শুরুর আগে config.js-এ Geoapify key বসান।' : '✓ ম্যাপ Geoapify key দিয়ে চলছে।'}</p>
@@ -408,6 +427,19 @@
         <h2>রাইড হিস্ট্রি (${H.length})</h2>
         ${H.slice(0, 50).map(b => `<div class="mini"><span><b>${esc(b.pickup)} → ${esc(b.drop_loc)}</b><small>${when(b.completed_at)} · ${esc(b.km)} km · ${b.pay_mode === 'upi' ? 'UPI' : 'ক্যাশ'}${b.rating ? ' · ' + '★'.repeat(b.rating) : ''}</small></span><b>${money(b.fare)}</b></div>`).join('') || '<p class="hint center">এখনো কোনো রাইড শেষ হয়নি।</p>'}`);
     }
+    if (S.riderTab === 'support') {
+      const R_ISSUES = ['কাস্টমার পিকআপে আসছে না', 'কাস্টমার টাকা দিচ্ছে না', 'কাস্টমারের ব্যবহার খারাপ', 'বেশি দূর নিয়ে যাওয়ার চেষ্টা করছে', 'ভাড়া / কমিশন সমস্যা', 'অন্যান্য সমস্যা'];
+      const TK_ST = { open: ['খোলা', 'new'], in_progress: ['দেখা হচ্ছে', 'forwarded'], resolved: ['সমাধান হয়েছে', 'completed'] };
+      const tks = S.riderTickets || [];
+      return page('রাইডার সাপোর্ট', `<form class="card" data-form="rsupport"><h2 style="margin-bottom:8px">🎧 সাপোর্ট টিমকে জানান</h2>
+        <p class="hint" style="margin-top:0">যেকোনো সমস্যায় সরাসরি অ্যাডমিন টিমের সাহায্য নিন।</p>
+        <label>সমস্যার ধরন<select id="rs-cat">${R_ISSUES.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label>
+        <label>বুকিং কোড (ঐচ্ছিক)<input id="rs-code" data-keep maxlength="20" placeholder="যেমন: VR-1001"></label>
+        <label>বিস্তারিত লিখুন<textarea id="rs-msg" data-keep rows="3" required minlength="3" maxlength="600" placeholder="কী সমস্যা হয়েছে লিখুন…"></textarea></label>
+        <button class="btn big">অভিযোগ পাঠান</button></form>
+        <h2>আমার সাপোর্ট টিকিট (${tks.length})</h2>
+        ${tks.length ? tks.map(t => { const st = TK_ST[t.status] || TK_ST.open; return `<article class="card"><div class="head"><span><b>${esc(t.ticket_no)} · ${esc(t.category)}</b><small>${when(t.created_at)}${t.booking_code ? ' · ' + esc(t.booking_code) : ''}</small></span>${chip(st[1], st[0])}</div><p class="note">${esc(t.message)}</p>${t.admin_reply ? `<div class="warn" style="margin-bottom:0"><b>সাপোর্ট টিমের উত্তর:</b> ${esc(t.admin_reply)}</div>` : ''}</article>`; }).join('') : '<p class="hint center">এখনো কোনো সাপোর্ট টিকিট নেই।</p>'}`);
+    }
     if (S.riderTab === 'profile') {
       const st = S.rider.stats || { accepted: 0, skipped: 0, online_mins: 0 };
       const totReq = st.accepted + st.skipped, accPct = totReq ? Math.round(st.accepted * 100 / totReq) + '%' : '100%';
@@ -443,18 +475,27 @@
         .map(([h, i, l, c]) => btn('atab', h, i, l, S.adminTab === h, c));
     }
     if (r === 'rider' && S.authed.rider && S.rider && S.rider.me && S.rider.me.approved && !S.rider.me.blocked)
-      return [['rides', 'bike', 'রাইড'], ['earn', 'rupee', 'আয়'], ['profile', 'user', 'প্রোফাইল']].map(([h, i, l]) => btn('rtab', h, i, l, S.riderTab === h));
+      return [['rides', 'bike', 'রাইড'], ['earn', 'rupee', 'আয়'], ['support', 'chat', 'সাপোর্ট'], ['profile', 'user', 'প্রোফাইল']].map(([h, i, l]) => btn('rtab', h, i, l, S.riderTab === h));
     return [];
   };
 
   Object.assign(V.act, {
     atab: id => { S.adminTab = id; S.locAt = 0; closeModal(); V.map.refit(); render(); window.scrollTo(0, 0); if (id === 'map') refresh(); },
-    rtab: id => { S.riderTab = id; V.map.refit(); render(); window.scrollTo(0, 0); },
+    rtab: id => { S.riderTab = id; V.map.refit(); if (id === 'support' && S.rider && S.rider.me) api.rpc('rider', 'my_tickets', { p_role: 'rider', p_phone: S.rider.me.phone }).then(r => { S.riderTickets = r || []; render(); }).catch(() => {}); render(); window.scrollTo(0, 0); },
     rauth: id => { S.riderAuth = id; render(); },
     filter: id => { S.filter = id; render(); },
     ptab: id => { S.peopleTab = id; render(); },
     reptab: id => { S.repTab = id; render(); },
     'go-ads': () => { S.adminTab = 'report'; S.repTab = 'ads'; render(); window.scrollTo(0, 0); },
+    'go-sup': () => { S.adminTab = 'report'; S.repTab = 'support'; render(); window.scrollTo(0, 0); },
+    'tk-reply': id => {
+      const t = (S.admin.tickets || []).find(x => x.id === id); if (!t) return;
+      modal(`<h3>${esc(t.ticket_no)} : উত্তর দিন</h3><p class="hint">${esc(t.user_name)} (${esc(t.user_phone)}) · ${esc(t.category)}</p>
+        <form data-form="tkreply" data-id="${esc(id)}">
+        <label>অবস্থা (Status)<select id="tk-st"><option value="in_progress" ${t.status === 'in_progress' ? 'selected' : ''}>দেখা হচ্ছে</option><option value="resolved" ${t.status === 'resolved' ? 'selected' : ''}>সমাধান হয়েছে</option><option value="open" ${t.status === 'open' ? 'selected' : ''}>খোলা</option></select></label>
+        <label>সাপোর্ট টিমের উত্তর<textarea id="tk-ans" rows="3" required maxlength="500" placeholder="সমাধান বা উত্তর লিখুন…">${esc(t.admin_reply || '')}</textarea></label>
+        <button class="btn big">উত্তর পাঠান</button></form>`);
+    },
     'ad-new': () => adFormModal(null),
     'ad-edit': id => { const c = (S.admin.campaigns || []).find(x => x.id === id); if (c) adFormModal(c); },
     'ad-prev': id => { const c = (S.admin.campaigns || []).find(x => x.id === id); if (c && V.ads) V.ads.showPopup(c); },
@@ -555,6 +596,15 @@
     }, 'টার্গেট সেভ হয়েছে!'),
     'cust-reset': form => act('admin', 'admin_reset_customer_pass', { p_phone: form.dataset.id, p_new: val('ar-pass') }, 'পাসওয়ার্ড রিসেট ও আনলক হয়েছে'),
     fare: form => act('admin', 'admin_edit', { p_id: form.dataset.id, p_km: Number(val('e-km')), p_fare: Math.round(Number(val('e-fare'))) }, 'সেভ হলো'),
+    refset: () => act('admin', 'admin_save_ref_settings', { p_enabled: $('#rf-on').checked, p_discount: Math.round(Number(val('rf-amt'))) }, 'রেফার সেটিং সেভ হয়েছে!'),
+    tkreply: form => act('admin', 'admin_reply_ticket', { p_id: form.dataset.id, p_status: val('tk-st'), p_reply: val('tk-ans') }, 'উত্তর পাঠানো হয়েছে!'),
+    rsupport: async () => {
+      const me = S.rider && S.rider.me; if (!me) return;
+      await api.rpc('rider', 'create_ticket', { p_role: 'rider', p_name: me.name, p_phone: me.phone, p_category: val('rs-cat'), p_message: val('rs-msg'), p_booking_code: val('rs-code') || null });
+      ['rs-code', 'rs-msg'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+      toast('আপনার অভিযোগ সাপোর্ট টিমের কাছে পাঠানো হয়েছে!');
+      S.riderTickets = (await api.rpc('rider', 'my_tickets', { p_role: 'rider', p_phone: me.phone })) || []; render();
+    },
     settings: () => act('admin', 'admin_save_settings', { p_base_fare: Math.round(Number(val('c-bf'))), p_base_km: Number(val('c-bk')), p_per_km: Number(val('c-pk')), p_max_km: Number(val('c-mk')), p_commission: Number(val('c-cm')), p_phone: val('c-ph'), p_auto: $('#c-auto').checked, p_radius: Number(val('c-rad')) }, 'সেটিং সেভ হলো')
   });
   document.addEventListener('input', e => { if (e.target.id === 'e-km' && e.target.value !== '') $('#e-fare').value = fareFor(Number(e.target.value) || 0); if (e.target.id === 'people-q') { S.peopleQ = e.target.value; render(); } });

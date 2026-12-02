@@ -70,13 +70,14 @@
     function seed() {
       const s = {
         rev: 1, seq: 1001,
-        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5,
+        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, ref_enabled: true, ref_discount: 10,
           center_lat: 22.071444, center_lng: 87.336914, radius_km: 30,
           places: [{ n: 'বেলদা স্টেশন', lat: 22.071444, lng: 87.336914 }, { n: 'বেলদা কলেজ', lat: 22.0753023, lng: 87.3296615 }] },
         locations: {},
         customers: [{ name: 'Demo Customer', phone: '9000000099', password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
         campaigns: [{ id: 'demo-ad-1', title: 'স্বাগতম অফার! প্রথম রাইডে ₹১০ ছাড়', body: 'বন্ধুদের রেফার করুন আর প্রতি রাইডে বাঁচান। সীমিত সময়ের অফার!', kind: 'banner', target: 'customer', media_url: '', cta_text: 'এখনই কল করুন', cta_url: 'tel:+919332773228', active: true, starts_at: null, ends_at: null, views: 24, clicks: 6, created_at: now() }],
         targets: [{ id: 'demo-t1', title: 'দৈনিক বোনাস', period: 'daily', target_rides: 10, bonus_amount: 100, active: true, created_at: now() }],
+        tickets: [],
         commission_payments: [{ id: 'cp1', rider_id: 'demo-r1', amount: 20, note: 'ক্যাশ জমা', created_at: now() }],
         riders: [1, 2, 3].map(n => ({ id: 'demo-r' + n, name: 'Demo Rider ' + n, phone: '900000000' + n, vehicle_no: 'WB-34-VR-100' + n,
           upi_id: n === 1 ? 'virarider1@upi' : '', bike_model: n === 1 ? 'Honda Shine (Black)' : 'Hero Splendor', dl_no: n === 1 ? 'WB34-2021004512' : '', verified: n === 1,
@@ -238,7 +239,24 @@
       },
       admin_toggle_target(s, a) { const t = (s.targets || []).find(x => x.id === a.p_id); if (!t) return false; t.active = !!a.p_active; return true; },
       admin_delete_target(s, a) { s.targets = (s.targets || []).filter(x => x.id !== a.p_id); return true; },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      admin_save_ref_settings(s, a) {
+        const d = Math.round(Number(a.p_discount) || 0);
+        if (d < 0 || d > 500) fail('bad_settings');
+        s.settings.ref_enabled = !!a.p_enabled; s.settings.ref_discount = d; return true;
+      },
+      create_ticket(s, a) {
+        const msg = String(a.p_message || '').trim(), cat = String(a.p_category || '').trim();
+        if (msg.length < 3 || cat.length < 2) fail('bad_note');
+        s.tickets = s.tickets || [];
+        const tk = { id: uid(), ticket_no: 'SUP-' + (101 + s.tickets.length), role: a.p_role, user_name: a.p_name, user_phone: a.p_phone, booking_code: a.p_booking_code || null, category: cat, message: msg, status: 'open', admin_reply: null, replied_at: null, created_at: now() };
+        s.tickets.unshift(tk); return tk;
+      },
+      my_tickets: (s, a) => (s.tickets || []).filter(t => t.role === a.p_role && t.user_phone === a.p_phone),
+      admin_reply_ticket(s, a) {
+        const t = (s.tickets || []).find(x => x.id === a.p_id); if (!t) return false;
+        t.status = a.p_status; t.admin_reply = String(a.p_reply || '').trim() || null; t.replied_at = now(); return true;
+      },
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
@@ -253,7 +271,7 @@
       },
       admin_locations: s => Object.entries(s.locations).map(([id, l]) => ({ id, ...l })),
       admin_save_places(s, a) {
-        if (!Array.isArray(a.p_places) || a.p_places.length > 30 || a.p_places.some(x => !String(x.n || '').trim() || typeof x.lat !== 'number' || typeof x.lng !== 'number')) fail('bad_settings');
+        if (!Array.isArray(a.p_places) || a.p_places.length > 250 || a.p_places.some(x => !String(x.n || '').trim() || typeof x.lat !== 'number' || typeof x.lng !== 'number')) fail('bad_settings');
         s.settings.places = a.p_places.map(x => ({ n: String(x.n).trim(), lat: x.lat, lng: x.lng })); return true;
       },
       admin_forward(s, a) {
@@ -387,7 +405,7 @@
       if (!r || !r.approved || r.blocked) fail('not_approved');
       return r;
     }
-    const READ = ['get_settings', 'get_campaigns', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
+    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
     const QUIET = ['rider_ping', 'campaign_hit']; // admin-এর list বারবার refresh না করার জন্য
     return {
       mode: 'demo',

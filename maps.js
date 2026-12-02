@@ -35,13 +35,39 @@
     /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */
     async search(q, area) {
       const { lat, lng, radius } = area;
-      if (KEY) {
-        const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
-        return (j.results || []).map(gaPlace);
+      // 1. Direct coordinates or Google Maps link paste (e.g. "22.0714, 87.3369" or "@22.0714,87.3369")
+      const cm = String(q).match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+      if (cm) {
+        const plat = Number(cm[1]), plng = Number(cm[2]);
+        if (Math.abs(plat) <= 90 && Math.abs(plng) <= 180) {
+          try { return [await this.reverse(plat, plng)]; } catch (e) { return [{ name: 'ম্যাপে বাছা জায়গা', sub: `${plat.toFixed(5)}, ${plng.toFixed(5)}`, lat: plat, lng: plng }]; }
+        }
       }
       const dy = radius / 111, dx = radius / (111 * Math.cos(lat * Math.PI / 180));
-      const j = await getJSON(`https://photon.komoot.io/api/?q=${enc(q)}&lat=${lat}&lon=${lng}&limit=8&bbox=${(lng - dx).toFixed(4)},${(lat - dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat + dy).toFixed(4)}`);
-      return (j.features || []).map(phPlace);
+      const bbox = `${(lng - dx).toFixed(4)},${(lat - dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat + dy).toFixed(4)}`;
+      const viewbox = `${(lng - dx).toFixed(4)},${(lat + dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat - dy).toFixed(4)}`;
+      const out = [];
+      const addUniq = list => list.forEach(p => { if (p && typeof p.lat === 'number' && !out.some(x => V.straightKm(x, p) < 0.08)) out.push(p); });
+      // 2. Primary: Geoapify (if key present)
+      if (KEY) {
+        try {
+          const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
+          addUniq((j.results || []).map(gaPlace));
+        } catch (e) {}
+      }
+      // 3. Fallback / Rural village boost: OSM Nominatim + Photon
+      if (out.length < 4) {
+        const [nom, ph] = await Promise.all([
+          getJSON(`https://nominatim.openstreetmap.org/search?format=json&q=${enc(q + ', West Bengal')}&viewbox=${viewbox}&bounded=1&limit=6&addressdetails=1`).catch(() => []),
+          getJSON(`https://photon.komoot.io/api/?q=${enc(q)}&lat=${lat}&lon=${lng}&limit=6&bbox=${bbox}`).catch(() => ({ features: [] }))
+        ]);
+        if (Array.isArray(nom)) addUniq(nom.map(r => {
+          const parts = String(r.display_name || '').split(',').map(s => s.trim());
+          return { name: parts[0] || q, sub: parts.slice(1, 4).join(', '), lat: Number(r.lat), lng: Number(r.lon) };
+        }));
+        addUniq((ph.features || []).map(phPlace));
+      }
+      return out.slice(0, 10);
     },
     /* ম্যাপের বিন্দু থেকে জায়গার নাম */
     async reverse(lat, lng) {

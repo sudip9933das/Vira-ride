@@ -9,7 +9,7 @@
   const kmText = k => k < 1 ? Math.round(k * 1000) + ' m' : k.toFixed(1) + ' km';
   const OPEN = ['new', 'forwarded', 'accepted', 'started'];
   const APP = window.VIRA_APP || 'customer';
-  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'settings'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
+  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'support', 'settings'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
   const APP_HOME = { customer: 'book', rider: 'rider', admin: 'admin' }[APP] || 'book';
   const ROUTES = APP_ROUTES[APP] || APP_ROUTES.customer;
 
@@ -69,7 +69,7 @@
   }
   const S = {
     settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
-      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [] },
+      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10 },
     error: '', seen: null, lastRing: 0, authed: {}, admin: null, adminVer: null, rider: null, rides: [], ads: []
   };
 
@@ -327,14 +327,14 @@
       closeModal(); if (S.pending) { modal(S.pending); S.pending = null; }
       lastHtml = ''; S.seen = null; S.error = ''; document.title = APP === 'admin' ? 'VIRA Admin' : APP === 'rider' ? 'VIRA Rider' : 'VIRA Ride';
       if (document.activeElement) document.activeElement.blur();
-      entered(); render();
-    const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 1100); window.scrollTo(0, 0); refresh();
+      entered(); render(); window.scrollTo(0, 0); refresh();
     });
     window.addEventListener('storage', () => { if (DEMO && V.polls[route()]) refresh(); });
     window.addEventListener('resize', () => { if (document.body.classList.contains('mapmode') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) render(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not allowed here */ }
     entered(); render();
+    const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 950);
     api.rpc('customer', 'get_settings').then(s => { if (s) { S.settings = s; V.map.refit(); render(); } }).catch(e => toast(msg(e)));
     if (APP === 'customer' || APP === 'rider') V.ads.load(APP).then(() => { render(); setTimeout(() => { if ((APP === 'customer' && route() === 'book') || (APP === 'rider' && S.rider && S.rider.me)) V.ads.showPopup(); }, 800); });
     refresh();

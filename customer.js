@@ -115,8 +115,9 @@
     const recent = read('vira_recent', []).map((p, i) => ({ p, i })).filter(x => !quick.some(s => V.straightKm(s, x.p) < .05)).slice(0, 3);
     const markers = []; if (p) markers.push(pt('pickup', p)); else if (T.me) markers.push(pt('me', T.me));
     const u = cust(), fname = u ? u.name.trim().split(/\s+/)[0] : '', hw = savedHomeWork();
+    const refOn = S.settings.ref_enabled !== false, refAmt = S.settings.ref_discount ?? 10;
     const shareUrl = location.origin + location.pathname;
-    const refText = `🏍️ VIRA Ride ব্যবহার করুন! বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড। আমার রেফার নম্বর ${u ? u.phone : ''} ব্যবহার করলে পরের রাইডে ₹10 ছাড়!
+    const refText = `🏍️ VIRA Ride ব্যবহার করুন! বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড। আমার রেফার নম্বর ${u ? u.phone : ''} ব্যবহার করলে পরের রাইডে ₹${refAmt} ছাড়!
 অ্যাপ লিংক: ${shareUrl}`;
     return {
       map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 16 : 14 },
@@ -141,10 +142,10 @@
         ${V.ads ? V.ads.bannersHtml() : ''}
         <div class="carousel">
           <div class="offer-slide s1"><b>⚡ সর্বনিম্ন ভাড়া ${money(S.settings.base_fare)}</b><small>${S.settings.base_km} km পর্যন্ত ${money(S.settings.base_fare)}, তারপর ₹${esc(S.settings.per_km)}/km</small></div>
-          <div class="offer-slide s2"><b>🎁 রেফার করলে ₹10 ছাড়</b><small>বন্ধুদের শেয়ার করুন ও প্রতি রাইডে বাঁচান</small></div>
+          ${refOn ? `<div class="offer-slide s2"><b>🎁 রেফার করলে ${money(refAmt)} ছাড়</b><small>বন্ধুদের শেয়ার করুন ও প্রতি রাইডে বাঁচান</small></div>` : ''}
           <div class="offer-slide s3"><b>🛡️ ভেরিফায়েড লোকাল রাইডার</b><small>লাইভ ম্যাপ ট্র্যাকিং ও ২৪/৭ SOS সাপোর্ট</small></div>
         </div>
-        <div class="refcard"><div><b>🎁 বন্ধুদের রেফার করুন</b><small>আপনার রেফার নম্বর: <b>${u ? esc(u.phone) : ''}</b></small></div><a class="pill solid" ${ext} href="${wa('', refText)}">শেয়ার করুন</a></div>
+        ${refOn ? `<div class="refcard"><div><b>🎁 বন্ধুদের রেফার করুন</b><small>আপনার রেফার নম্বর: <b>${u ? esc(u.phone) : ''}</b></small></div><a class="pill solid" ${ext} href="${wa('', refText)}">শেয়ার করুন</a></div>` : ''}
         <div class="promo"><img src="hero.jpg" alt=""><div><b>Ride Smart. <em>Ride VIRA.</em></b><small>বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড</small></div></div>
       </section>`
     };
@@ -393,6 +394,28 @@
         ${pwField('cp-new2', 'নতুন পাসওয়ার্ড আবার লিখুন', 'required minlength="8" maxlength="72" autocomplete="new-password"')}
         <button class="btn big">পাসওয়ার্ড আপডেট করুন</button></form>` : ''}`);
   };
+  const CUST_ISSUES = ['রাইডার বেশি টাকা চেয়েছে', 'ঠিক জায়গায় নামায়নি', 'রাইডারের ব্যবহার খারাপ', 'জিনিসপত্র হারিয়েছে', 'অ্যাপ / পেমেন্ট সমস্যা', 'অন্যান্য সমস্যা'];
+  const TK_ST = { open: ['খোলা', 'new'], in_progress: ['দেখা হচ্ছে', 'forwarded'], resolved: ['সমাধান হয়েছে', 'completed'] };
+  V.views.support = () => {
+    if (needCustAuth()) return viewCustomerAuth();
+    const tks = S.custTickets || [];
+    return page('কাস্টমার সাপোর্ট', `<form class="card" data-form="csupport"><h2 style="margin-bottom:8px">🎧 আপনার সমস্যা জানান</h2>
+      <p class="hint" style="margin-top:0">আমাদের সাপোর্ট টিম দ্রুত সমাধান করবে।</p>
+      <label>সমস্যার ধরন<select id="cs-cat">${CUST_ISSUES.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label>
+      <label>রাইড কোড (ঐচ্ছিক)<input id="cs-code" data-keep maxlength="20" placeholder="যেমন: VR-1001"></label>
+      <label>বিস্তারিত লিখুন<textarea id="cs-msg" data-keep rows="3" required minlength="3" maxlength="600" placeholder="কী সমস্যা হয়েছে বিস্তারিত লিখুন…"></textarea></label>
+      <button class="btn big">অভিযোগ পাঠান</button></form>
+      <h2>আমার সাপোর্ট টিকিট (${tks.length})</h2>
+      ${tks.length ? tks.map(t => { const st = TK_ST[t.status] || TK_ST.open; return `<article class="card"><div class="head"><span><b>${esc(t.ticket_no)} · ${esc(t.category)}</b><small>${when(t.created_at)}${t.booking_code ? ' · ' + esc(t.booking_code) : ''}</small></span>${chip(st[1], st[0])}</div><p class="note">${esc(t.message)}</p>${t.admin_reply ? `<div class="warn" style="margin-bottom:0"><b>সাপোর্ট টিমের উত্তর:</b> ${esc(t.admin_reply)}</div>` : ''}</article>`; }).join('') : '<p class="hint center">এখনো কোনো সাপোর্ট টিকিট নেই।</p>'}`);
+  };
+  V.enter.support = () => { const u = cust(); if (u) api.rpc('customer', 'my_tickets', { p_role: 'customer', p_phone: u.phone }).then(r => { S.custTickets = r || []; if (route() === 'support') render(); }).catch(() => {}); };
+  V.forms.csupport = async () => {
+    const u = cust(); if (!u) return;
+    await api.rpc('customer', 'create_ticket', { p_role: 'customer', p_name: u.name, p_phone: u.phone, p_category: val('cs-cat'), p_message: val('cs-msg'), p_booking_code: val('cs-code') || null });
+    ['cs-code', 'cs-msg'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    toast('আপনার অভিযোগ সাপোর্ট টিমের কাছে পাঠানো হয়েছে!');
+    V.enter.support();
+  };
   V.views.contact = () => {
     const p = S.settings.phone;
     return page('যোগাযোগ', `<a class="contact g" ${ext} href="${wa(p, 'নমস্কার VIRA Ride, আমার একটা প্রশ্ন আছে।')}">${icon('chat')}<span>WhatsApp-এ চ্যাট<b>${esc(p)}</b></span></a>
@@ -402,7 +425,7 @@
   };
 
   Object.assign(V.act, {
-    menu: () => { const u = cust(); modal(`<img class="mlogo" src="logo.jpg" alt="VIRA Ride">${u ? `<div class="person" style="margin:6px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div>` : ''}${[['book', 'bike', 'রাইড বুক করুন'], ['rides', 'list', 'আমার রাইড'], ['fare', 'rupee', 'ভাড়ার তালিকা'], ['safety', 'shield', 'নিরাপত্তা'], ['contact', 'phone', 'যোগাযোগ'], ['settings', 'gear', 'সেটিংস']]
+    menu: () => { const u = cust(); modal(`<img class="mlogo" src="logo.jpg" alt="VIRA Ride">${u ? `<div class="person" style="margin:6px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div>` : ''}${[['book', 'bike', 'রাইড বুক করুন'], ['rides', 'list', 'আমার রাইড'], ['fare', 'rupee', 'ভাড়ার তালিকা'], ['safety', 'shield', 'নিরাপত্তা'], ['support', 'chat', 'সাপোর্ট'], ['contact', 'phone', 'যোগাযোগ'], ['settings', 'gear', 'সেটিংস']]
       .map(([h, i, l]) => `<button class="mitem" data-act="open" data-id="${h}">${icon(i)}${l}</button>`).join('')}${u ? `<button class="mitem" style="color:var(--r)" data-act="cust-logout">${icon('user')}লগআউট</button>` : ''}<p class="hint">Your Ride, Our Responsibility.</p>`, 'drawer'); },
     cauth: id => { T.authTab = id; render(); },
     'toggle-pw': id => { const e = document.getElementById(id); if (e) e.type = e.type === 'password' ? 'text' : 'password'; },

@@ -900,3 +900,117 @@ end $$;
 grant execute on function public.admin_save_target(uuid,text,text,int,int,boolean) to anon, authenticated;
 grant execute on function public.admin_toggle_target(uuid,boolean) to anon, authenticated;
 grant execute on function public.admin_delete_target(uuid) to anon, authenticated;
+
+-- ===== Support Helpdesk + Referral Control + 250 Places =====
+create sequence if not exists public.support_seq start 101;
+alter table public.settings add column if not exists ref_enabled boolean not null default true;
+alter table public.settings add column if not exists ref_discount int not null default 10;
+
+create table if not exists public.support_tickets (
+  id uuid primary key default gen_random_uuid(),
+  ticket_no text not null unique default ('SUP-' || nextval('public.support_seq')),
+  role text not null check (role in ('customer','rider')),
+  user_name text not null,
+  user_phone text not null,
+  booking_code text,
+  category text not null,
+  message text not null,
+  status text not null default 'open' check (status in ('open','in_progress','resolved')),
+  admin_reply text,
+  replied_at timestamptz,
+  created_at timestamptz not null default now(),
+  rev bigint not null default 0
+);
+drop trigger if exists support_tickets_rev on public.support_tickets;
+create trigger support_tickets_rev before insert or update on public.support_tickets for each row execute function public.bump_rev();
+alter table public.support_tickets enable row level security;
+revoke all on public.support_tickets from anon, authenticated;
+
+create or replace function public.get_settings() returns json language sql stable security definer
+set search_path = public as $$
+  select json_build_object('base_fare',base_fare,'base_km',base_km,'per_km',per_km,'max_km',max_km,
+    'commission_pct',commission_pct,'phone',phone,'auto_forward',auto_forward,
+    'center_lat',center_lat,'center_lng',center_lng,'radius_km',radius_km,'places',places,
+    'ref_enabled',coalesce(ref_enabled,true),'ref_discount',coalesce(ref_discount,10)) from settings where id = 1 $$;
+
+create or replace function public.admin_save_ref_settings(p_enabled boolean, p_discount int) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  if coalesce(p_discount,-1) < 0 or coalesce(p_discount,0) > 500 then raise exception 'bad_settings'; end if;
+  update settings set ref_enabled = coalesce(p_enabled, true), ref_discount = coalesce(p_discount, 10) where id = 1;
+  return true;
+end $$;
+
+create or replace function public.admin_save_places(p_places jsonb) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare x jsonb; clean jsonb := '[]'::jsonb;
+begin perform need_admin();
+  if jsonb_typeof(p_places) is distinct from 'array' or jsonb_array_length(p_places) > 250 then raise exception 'bad_settings'; end if;
+  for x in select * from jsonb_array_elements(p_places) loop
+    if length(trim(coalesce(x->>'n',''))) not between 1 and 60 or jsonb_typeof(x->'lat') is distinct from 'number'
+       or jsonb_typeof(x->'lng') is distinct from 'number' or abs((x->>'lat')::numeric) > 90 or abs((x->>'lng')::numeric) > 180
+    then raise exception 'bad_settings'; end if;
+    clean := clean || jsonb_build_array(jsonb_build_object('n', trim(x->>'n'), 'lat', x->'lat', 'lng', x->'lng'));
+  end loop;
+  update settings set places = clean where id = 1;
+  return true;
+end $$;
+
+create or replace function public.create_ticket(
+  p_role text, p_name text, p_phone text, p_category text, p_message text, p_booking_code text default null
+) returns json language plpgsql security definer set search_path = public as $$
+declare nm text := trim(coalesce(p_name,'')); ph text := trim(coalesce(p_phone,'')); cat text := trim(coalesce(p_category,'')); msg text := trim(coalesce(p_message,'')); tk support_tickets;
+begin
+  if p_role not in ('customer','rider') then raise exception 'bad_settings'; end if;
+  if length(nm) < 2 or ph !~ '^[6-9][0-9]{9}$' or length(cat) < 2 or length(msg) < 3 or length(msg) > 600 then raise exception 'bad_note'; end if;
+  insert into support_tickets(role, user_name, user_phone, booking_code, category, message)
+  values (p_role, nm, ph, nullif(trim(coalesce(p_booking_code,'')),''), cat, msg) returning * into tk;
+  return row_to_json(tk);
+end $$;
+
+create or replace function public.my_tickets(p_role text, p_phone text) returns json language sql stable security definer
+set search_path = public as $$
+  select coalesce((select json_agg(x order by x.created_at desc) from (
+    select id, ticket_no, role, booking_code, category, message, status, admin_reply, replied_at, created_at
+    from support_tickets where role = p_role and user_phone = trim(coalesce(p_phone,''))
+    order by created_at desc limit 30) x), '[]'::json) $$;
+
+create or replace function public.admin_reply_ticket(p_id uuid, p_status text, p_reply text) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  if p_status not in ('open','in_progress','resolved') then raise exception 'bad_settings'; end if;
+  update support_tickets set status = p_status, admin_reply = nullif(trim(coalesce(p_reply,'')),''), replied_at = now() where id = p_id;
+  return found;
+end $$;
+
+create or replace function public.admin_version() returns text language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return (select count(*)||':'||coalesce(sum(rev),0) from bookings) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from riders)
+    || '|' || (select count(*) from customers) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from campaigns)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from rider_targets)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from support_tickets);
+end $$;
+
+create or replace function public.admin_data() returns json language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return json_build_object(
+    'settings', get_settings(),
+    'customers', coalesce((select json_agg(json_build_object('phone',c.phone,'name',c.name,'created_at',c.created_at,'locked_until',c.locked_until,'failed_attempts',c.failed_attempts) order by c.created_at desc) from customers c), '[]'::json),
+    'campaigns', coalesce((select json_agg(c order by c.created_at desc) from campaigns c), '[]'::json),
+    'targets', coalesce((select json_agg(t order by t.created_at desc) from rider_targets t), '[]'::json),
+    'tickets', coalesce((select json_agg(t order by t.created_at desc) from (select * from support_tickets order by created_at desc limit 200) t), '[]'::json),
+    'commission_payments', coalesce((select json_agg(p order by p.created_at desc) from (select * from commission_payments order by created_at desc limit 500) p), '[]'::json),
+    'riders', coalesce((select json_agg(r order by r.created_at) from riders r), '[]'::json),
+    'bookings', coalesce((select json_agg(x order by x.created_at desc) from (
+        select b.*, s.otp, (select count(*) from booking_skips k where k.booking_id = b.id) as skips
+        from bookings b join booking_secrets s on s.booking_id = b.id
+        where b.status in ('new','forwarded','accepted','started') or b.created_at > now() - interval '31 days'
+        order by b.created_at desc limit 1000) x), '[]'::json));
+end $$;
+
+grant execute on function public.admin_save_ref_settings(boolean,int) to anon, authenticated;
+grant execute on function public.create_ticket(text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.my_tickets(text,text) to anon, authenticated;
+grant execute on function public.admin_reply_ticket(uuid,text,text) to anon, authenticated;

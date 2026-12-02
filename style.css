@@ -341,7 +341,8 @@ body:not(.demo-on) .shead{padding-top:calc(10px + var(--safe-t))}
 @media (min-width:540px){body{border-inline:1px solid var(--line);min-height:100vh}}
 
 /* ---------- ক্রিয়েটিভ অ্যানিমেশন, কার্ড ও ডার্ক মোড ---------- */
-#splash{position:fixed;inset:0;z-index:50;background:#0c0d0f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity .4s ease}
+#splash{position:fixed;inset:0;z-index:50;background:#0c0d0f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity .4s ease;animation:sphide .35s ease 1.8s forwards}
+@keyframes sphide{to{opacity:0;visibility:hidden;pointer-events:none}}
 #splash.out{opacity:0;pointer-events:none}
 #splash img{width:190px;border-radius:18px;animation:sppop .6s ease-out}
 #splash .sline{width:140px;height:4px;background:#26282d;border-radius:99px;overflow:hidden}
