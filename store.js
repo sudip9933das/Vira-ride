@@ -76,6 +76,7 @@
         locations: {},
         customers: [{ name: 'Demo Customer', phone: '9000000099', password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
         campaigns: [{ id: 'demo-ad-1', title: 'স্বাগতম অফার! প্রথম রাইডে ₹১০ ছাড়', body: 'বন্ধুদের রেফার করুন আর প্রতি রাইডে বাঁচান। সীমিত সময়ের অফার!', kind: 'banner', target: 'customer', media_url: '', cta_text: 'এখনই কল করুন', cta_url: 'tel:+919332773228', active: true, starts_at: null, ends_at: null, views: 24, clicks: 6, created_at: now() }],
+        targets: [{ id: 'demo-t1', title: 'দৈনিক বোনাস', period: 'daily', target_rides: 10, bonus_amount: 100, active: true, created_at: now() }],
         commission_payments: [{ id: 'cp1', rider_id: 'demo-r1', amount: 20, note: 'ক্যাশ জমা', created_at: now() }],
         riders: [1, 2, 3].map(n => ({ id: 'demo-r' + n, name: 'Demo Rider ' + n, phone: '900000000' + n, vehicle_no: 'WB-34-VR-100' + n,
           upi_id: n === 1 ? 'virarider1@upi' : '', bike_model: n === 1 ? 'Honda Shine (Black)' : 'Hero Splendor', dl_no: n === 1 ? 'WB34-2021004512' : '', verified: n === 1,
@@ -227,7 +228,17 @@
         s.commission_payments.unshift({ id: uid(), rider_id: a.p_rider, amount: amt, note: String(a.p_note || '').trim() || null, created_at: now() });
         return true;
       },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      admin_save_target(s, a) {
+        const title = String(a.p_title || '').trim(), rides = Math.round(Number(a.p_rides) || 0), bonus = Math.round(Number(a.p_bonus) || 0);
+        if (title.length < 2 || !['daily', 'weekly'].includes(a.p_period) || rides < 1 || bonus < 0) fail('bad_settings');
+        s.targets = s.targets || [];
+        const d = { title, period: a.p_period, target_rides: rides, bonus_amount: bonus, active: !!a.p_active };
+        if (a.p_id) { const t = s.targets.find(x => x.id === a.p_id); if (!t) return null; Object.assign(t, d); return t; }
+        const t = Object.assign({ id: uid(), created_at: now() }, d); s.targets.unshift(t); return t;
+      },
+      admin_toggle_target(s, a) { const t = (s.targets || []).find(x => x.id === a.p_id); if (!t) return false; t.active = !!a.p_active; return true; },
+      admin_delete_target(s, a) { s.targets = (s.targets || []).filter(x => x.id !== a.p_id); return true; },
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
@@ -327,7 +338,8 @@
         }).sort((a, b) => b.rides - a.rides || b.rating - a.rating).slice(0, 5);
         return {
           me: r, admin_phone: s.settings.phone,
-          target: { rides: s.settings.daily_target || 10, bonus: s.settings.daily_bonus || 100, free_wait: s.settings.free_wait_mins || 5 },
+          target: { free_wait: s.settings.free_wait_mins || 5 },
+          targets: (s.targets || []).filter(t => t.active),
           wallet: { total: totComm, paid: paidComm, due: Math.max(0, totComm - paidComm), payments: pays.slice(0, 20) },
           stats: { accepted: acc, skipped: skips, online_mins: (r.online_mins_today || 0) },
           leaderboard: lb,

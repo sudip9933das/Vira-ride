@@ -786,3 +786,117 @@ end $$;
 grant execute on function public.rider_update_profile(text,text,text) to anon, authenticated;
 grant execute on function public.admin_verify_rider(uuid,boolean) to anon, authenticated;
 grant execute on function public.admin_record_commission(uuid,int,text) to anon, authenticated;
+
+-- ===== Dynamic Rider Targets =====
+create table if not exists public.rider_targets (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  period text not null default 'daily' check (period in ('daily','weekly')),
+  target_rides int not null check (target_rides > 0),
+  bonus_amount int not null check (bonus_amount >= 0),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  rev bigint not null default 0
+);
+drop trigger if exists rider_targets_rev on public.rider_targets;
+create trigger rider_targets_rev before insert or update on public.rider_targets for each row execute function public.bump_rev();
+alter table public.rider_targets enable row level security;
+revoke all on public.rider_targets from anon, authenticated;
+
+create or replace function public.admin_save_target(
+  p_id uuid default null, p_title text default '', p_period text default 'daily',
+  p_rides int default 10, p_bonus int default 100, p_active boolean default true
+) returns json language plpgsql security definer set search_path = public as $$
+declare t text := trim(coalesce(p_title,'')); row_t rider_targets;
+begin perform need_admin();
+  if length(t) < 2 or length(t) > 80 or p_period not in ('daily','weekly') or coalesce(p_rides,0) < 1 or coalesce(p_bonus,-1) < 0 then raise exception 'bad_settings'; end if;
+  if p_id is null then
+    insert into rider_targets(title, period, target_rides, bonus_amount, active) values (t, p_period, p_rides, p_bonus, coalesce(p_active, true)) returning * into row_t;
+  else
+    update rider_targets set title=t, period=p_period, target_rides=p_rides, bonus_amount=p_bonus, active=coalesce(p_active, true) where id=p_id returning * into row_t;
+  end if;
+  return row_to_json(row_t);
+end $$;
+
+create or replace function public.admin_toggle_target(p_id uuid, p_active boolean) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  update rider_targets set active = coalesce(p_active, false) where id = p_id;
+  return found;
+end $$;
+
+create or replace function public.admin_delete_target(p_id uuid) returns boolean language plpgsql security definer
+set search_path = public as $$
+begin perform need_admin();
+  delete from rider_targets where id = p_id;
+  return found;
+end $$;
+
+create or replace function public.admin_version() returns text language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return (select count(*)||':'||coalesce(sum(rev),0) from bookings) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from riders)
+    || '|' || (select count(*) from customers) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from campaigns)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from rider_targets);
+end $$;
+
+create or replace function public.admin_data() returns json language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return json_build_object(
+    'settings', get_settings(),
+    'customers', coalesce((select json_agg(json_build_object('phone',c.phone,'name',c.name,'created_at',c.created_at,'locked_until',c.locked_until,'failed_attempts',c.failed_attempts) order by c.created_at desc) from customers c), '[]'::json),
+    'campaigns', coalesce((select json_agg(c order by c.created_at desc) from campaigns c), '[]'::json),
+    'targets', coalesce((select json_agg(t order by t.created_at desc) from rider_targets t), '[]'::json),
+    'commission_payments', coalesce((select json_agg(p order by p.created_at desc) from (select * from commission_payments order by created_at desc limit 500) p), '[]'::json),
+    'riders', coalesce((select json_agg(r order by r.created_at) from riders r), '[]'::json),
+    'bookings', coalesce((select json_agg(x order by x.created_at desc) from (
+        select b.*, s.otp, (select count(*) from booking_skips k where k.booking_id = b.id) as skips
+        from bookings b join booking_secrets s on s.booking_id = b.id
+        where b.status in ('new','forwarded','accepted','started') or b.created_at > now() - interval '31 days'
+        order by b.created_at desc limit 1000) x), '[]'::json));
+end $$;
+
+create or replace function public.rider_home() returns json language plpgsql stable security definer
+set search_path = public as $$
+declare me riders; s settings; tot_comm int; paid_comm int; skips_cnt int; acc_cnt int; mins_t int; today_d date := (now() at time zone 'Asia/Kolkata')::date;
+begin
+  select * into me from riders where id = auth.uid();
+  if me.id is null then return null; end if;
+  select * into s from settings where id=1;
+  select coalesce(sum(commission),0)::int into tot_comm from bookings where rider_id=me.id and status='completed';
+  select coalesce(sum(amount),0)::int into paid_comm from commission_payments where rider_id=me.id;
+  select count(*)::int into skips_cnt from booking_skips where rider_id=me.id;
+  select count(*)::int into acc_cnt from bookings where rider_id=me.id and status in ('accepted','started','completed');
+  mins_t := case when me.online_day = today_d then coalesce(me.online_mins_today,0) else 0 end
+    + case when me.online and me.online_since is not null then greatest(0, floor(extract(epoch from (now() - me.online_since)) / 60)::int) else 0 end;
+  return json_build_object(
+    'me', row_to_json(me),
+    'admin_phone', s.phone,
+    'target', json_build_object('free_wait', coalesce(s.free_wait_mins,5)),
+    'targets', coalesce((select json_agg(t order by t.created_at desc) from rider_targets t where t.active), '[]'::json),
+    'wallet', json_build_object('total', tot_comm, 'paid', paid_comm, 'due', greatest(0, tot_comm - paid_comm),
+      'payments', coalesce((select json_agg(x order by x.created_at desc) from (select id, amount, note, created_at from commission_payments where rider_id=me.id order by created_at desc limit 20) x), '[]'::json)),
+    'stats', json_build_object('accepted', acc_cnt, 'skipped', skips_cnt, 'online_mins', mins_t),
+    'leaderboard', coalesce((select json_agg(x) from (
+      select r.name, count(b.id)::int as rides, round(coalesce(avg(b.rating),0)::numeric, 1) as rating, (r.id = me.id) as is_me
+      from riders r join bookings b on b.rider_id = r.id and b.status='completed' and b.completed_at > now() - interval '7 days'
+      where r.approved and not r.blocked
+      group by r.id, r.name order by rides desc, rating desc limit 5) x), '[]'::json),
+    'offers', coalesce((select json_agg(x order by x.created_at) from (
+        select id, code, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, scheduled_at, note, created_at, (offered_to = me.id) is true as direct
+        from bookings b where me.approved and not me.blocked and me.online and b.status='forwarded'
+          and (b.offered_to is null or b.offered_to = me.id)
+          and not exists(select 1 from booking_skips k where k.booking_id=b.id and k.rider_id=me.id)) x), '[]'::json),
+    'active', coalesce((select json_agg(x order by x.started_at nulls last, x.scheduled_at nulls first) from (
+        select id, code, status, customer_name, phone, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, arrived_at, scheduled_at, started_at, note
+        from bookings where me.approved and not me.blocked and rider_id=me.id and status in ('accepted','started')) x), '[]'::json),
+    'history', coalesce((select json_agg(x order by x.completed_at desc) from (
+        select code, pickup, drop_loc, km, fare, commission, pay_mode, rating, completed_at
+        from bookings where rider_id=me.id and status='completed' and completed_at > now() - interval '31 days'
+        order by completed_at desc limit 500) x), '[]'::json));
+end $$;
+
+grant execute on function public.admin_save_target(uuid,text,text,int,int,boolean) to anon, authenticated;
+grant execute on function public.admin_toggle_target(uuid,boolean) to anon, authenticated;
+grant execute on function public.admin_delete_target(uuid) to anon, authenticated;

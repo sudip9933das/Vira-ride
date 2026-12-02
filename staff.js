@@ -197,9 +197,30 @@
       <label class="check"><input type="checkbox" id="ad-active" ${x.active ? 'checked' : ''}> এখনই পাবলিশ করুন (অ্যাপে দেখাবে)</label>
       <button class="btn big">${x.id ? 'আপডেট ও পাবলিশ করুন' : 'পাবলিশ করুন'}</button></form>`);
   }
+  function targetFormModal(t) {
+    const x = t || { id: '', title: '', period: 'daily', target_rides: 10, bonus_amount: 100, active: true };
+    modal(`<h3>${x.id ? 'টার্গেট এডিট করুন' : 'নতুন রাইডার টার্গেট তৈরি করুন'}</h3><form data-form="target" data-id="${esc(x.id)}">
+      <label>টার্গেটের নাম<input id="tg-title" required minlength="2" maxlength="80" value="${esc(x.title)}" placeholder="যেমন: দৈনিক বোনাস বা সাপ্তাহিক চ্যালেঞ্জ"></label>
+      <label>সময়কাল<select id="tg-period"><option value="daily" ${x.period === 'daily' ? 'selected' : ''}>দৈনিক (আজ)</option><option value="weekly" ${x.period === 'weekly' ? 'selected' : ''}>সাপ্তাহিক (৭ দিন)</option></select></label>
+      <div class="grid"><label>কতটি রাইড?<input id="tg-rides" type="number" min="1" step="1" required value="${esc(x.target_rides)}"></label>
+      <label>বোনাস (₹)<input id="tg-bonus" type="number" min="0" step="1" required value="${esc(x.bonus_amount)}"></label></div>
+      <label class="check"><input type="checkbox" id="tg-active" ${x.active ? 'checked' : ''}> এখনই পাবলিশ করুন (রাইডার অ্যাপে দেখাবে)</label>
+      <button class="btn big">${x.id ? 'আপডেট করুন' : 'পাবলিশ করুন'}</button></form>`);
+  }
   function adminReport() {
-    const adsMode = S.repTab === 'ads', C = S.admin.campaigns || [];
-    const tabs = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="reptab" data-id="report" class="${adsMode ? '' : 'on'}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড ও পপআপ (${C.filter(c => c.active).length})</button></div>`;
+    const adsMode = S.repTab === 'ads', tgMode = S.repTab === 'targets';
+    const C = S.admin.campaigns || [], TG = S.admin.targets || [];
+    const tabs = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="reptab" data-id="report" class="${!adsMode && !tgMode ? 'on' : ''}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড (${C.filter(c => c.active).length})</button><button type="button" data-act="reptab" data-id="targets" class="${tgMode ? 'on' : ''}">🎯 টার্গেট (${TG.filter(x => x.active).length})</button></div>`;
+    if (tgMode) {
+      return page('রাইডার টার্গেট', `${tabs}
+        <button class="btn big pad" data-act="tg-new">＋ নতুন রাইডার টার্গেট তৈরি করুন</button>
+        ${TG.length ? TG.map(x => {
+          const id = esc(x.id);
+          return `<article class="card ${x.active ? 'b-new' : ''}"><div class="head"><span><b>🎯 ${esc(x.title)}</b><small>${x.period === 'weekly' ? 'সাপ্তাহিক (৭ দিন)' : 'দৈনিক (আজ)'}</small></span>${chip(x.active ? 'completed' : 'off', x.active ? 'পাবলিশড' : 'বন্ধ')}</div>
+            <div class="meta"><span>${x.target_rides} রাইড</span><b>${money(x.bonus_amount)} বোনাস</b></div>
+            <div class="acts"><button class="${x.active ? '' : 'yes'}" data-act="tg-toggle" data-id="${id}" data-n="${x.active ? '0' : '1'}">${x.active ? 'বন্ধ করুন' : 'পাবলিশ করুন'}</button><button data-act="tg-edit" data-id="${id}">এডিট</button><button class="red" data-act="tg-del-ask" data-id="${id}">মুছুন</button></div></article>`;
+        }).join('') : '<div class="empty"><p>কোনো রাইডার টার্গেট নেই। নতুন টার্গেট তৈরি করুন।</p></div>'}`);
+    }
     if (adsMode) {
       const liveCount = C.filter(c => c.active).length;
       return page('অ্যাড ও প্রোমো', `${tabs}
@@ -352,7 +373,7 @@
       html: `<div class="float-top"><span class="tip">আজ আয় ${money(sum(t, 'fare') - sum(t, 'commission'))} · ${t.length} রাইড</span>${alertBtn()}</div><section class="sheet tall">
         ${V.ads ? V.ads.tickerHtml() : ''}
         <button class="online ${me.online ? 'on' : ''}" data-act="online" data-id="${me.online ? 0 : 1}" aria-pressed="${me.online}"><span><b>${me.online ? 'আপনি অনলাইন' : 'আপনি অফলাইন'}</b><small>${me.online ? 'নতুন রাইড এলে জানানো হবে' : 'রাইড পেতে এখানে চাপুন'}</small></span><i></i></button>
-        ${(() => { const tg = S.rider.target || { rides: 10, bonus: 100 }, pct = Math.min(100, Math.round(t.length * 100 / Math.max(1, tg.rides))); return `<div class="goal ${t.length >= tg.rides ? 'done' : ''}"><div class="head" style="margin-bottom:6px"><b>🎯 আজকের টার্গেট: ${t.length}/${tg.rides} রাইড</b><span>${t.length >= tg.rides ? '🎉 ' + money(tg.bonus) + ' আনলক!' : money(tg.bonus) + ' বোনাস'}</span></div><i><u style="width:${pct}%"></u></i></div>`; })()}
+        ${(S.rider.targets || []).map(tg => { const week = tg.period === 'weekly', cur = week ? S.rider.history.filter(b => Date.now() - new Date(b.completed_at) < 7 * 86400000).length : t.length, pct = Math.min(100, Math.round(cur * 100 / Math.max(1, tg.target_rides))); return `<div class="goal ${cur >= tg.target_rides ? 'done' : ''}"><div class="head" style="margin-bottom:6px"><b>🎯 ${esc(tg.title)}: ${cur}/${tg.target_rides} রাইড</b><span>${cur >= tg.target_rides ? '🎉 ' + money(tg.bonus_amount) + ' আনলক!' : money(tg.bonus_amount) + ' বোনাস'}</span></div><i><u style="width:${pct}%"></u></i></div>`; }).join('')}
         ${V.ads ? V.ads.bannersHtml() : ''}
         ${tracking && gpsBad ? '<p class="warn">Location বন্ধ। Permission দিন, না হলে কাস্টমার ও অ্যাডমিন আপনাকে ম্যাপে দেখতে পাবেন না।</p>' : ''}
         ${active.map(activeCard).join('')}
@@ -379,7 +400,7 @@
       const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); const x = H.filter(b => new Date(b.completed_at).toDateString() === d.toDateString()); return { l: d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' }), n: x.length, f: sum(x, 'fare') - sum(x, 'commission') }; });
       const maxD = Math.max(1, ...days.map(d => d.f)), lb = S.rider.leaderboard || [];
       return page('আমার আয়', `<h2>আজকের হিসাব</h2>${stats([[t.length, 'রাইড'], [money(sum(t, 'fare') - sum(t, 'commission')), 'আপনার আয়'], [money(cashT) + ' / ' + money(upiT), 'ক্যাশ / UPI']])}
-        <div class="card"><b>🎯 দৈনিক টার্গেট (${t.length}/${tg.rides} রাইড)</b><small>টার্গেট পূরণে ${money(tg.bonus)} বোনাস</small><div class="goal" style="margin:8px 0 0;padding:0;background:none;border:0"><i><u style="width:${Math.min(100, Math.round(t.length * 100 / Math.max(1, tg.rides)))}%"></u></i></div></div>
+        ${(S.rider.targets || []).map(x => { const week = x.period === 'weekly', cur = week ? H.filter(b => Date.now() - new Date(b.completed_at) < 7 * 86400000).length : t.length; return `<div class="card"><b>🎯 ${esc(x.title)} (${cur}/${x.target_rides} রাইড)</b><small>${week ? 'সাপ্তাহিক (৭ দিন)' : 'দৈনিক (আজ)'} · টার্গেট পূরণে ${money(x.bonus_amount)} বোনাস</small><div class="goal" style="margin:8px 0 0;padding:0;background:none;border:0"><i><u style="width:${Math.min(100, Math.round(cur * 100 / Math.max(1, x.target_rides)))}%"></u></i></div></div>`; }).join('')}
         <h2>কমিশন ওয়ালেট</h2>${stats([[money(w.total), 'মোট কমিশন'], [money(w.paid), 'জমা দেওয়া'], [money(w.due), 'বকেয়া বাকি', w.due > 0]])}
         ${w.payments && w.payments.length ? `<div class="card"><b>সাম্প্রতিক কমিশন জমা</b>${w.payments.slice(0, 5).map(p => `<div class="placeline"><b>${money(p.amount)}</b><small>${when(p.created_at)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>`).join('')}</div>` : ''}
         <h2>গত ৭ দিনের আয়</h2><div class="card chart">${days.map(d => `<div><span>${d.l}</span><i><u style="width:${d.f / maxD * 100}%"></u></i><b>${money(d.f)} · ${d.n}</b></div>`).join('')}</div>
@@ -440,6 +461,11 @@
     'ad-toggle': (id, el) => act('admin', 'admin_toggle_campaign', { p_id: id, p_active: el.dataset.n === '1' }, el.dataset.n === '1' ? 'অ্যাড পাবলিশ হয়েছে!' : 'অ্যাড বন্ধ করা হয়েছে'),
     'ad-del-ask': id => confirmBox('এই অ্যাডটি মুছে ফেলবেন?', 'মুছুন', 'ad-del', id),
     'ad-del': id => act('admin', 'admin_delete_campaign', { p_id: id }, 'অ্যাড মুছে ফেলা হয়েছে'),
+    'tg-new': () => targetFormModal(null),
+    'tg-edit': id => { const x = (S.admin.targets || []).find(t => t.id === id); if (x) targetFormModal(x); },
+    'tg-toggle': (id, el) => act('admin', 'admin_toggle_target', { p_id: id, p_active: el.dataset.n === '1' }, el.dataset.n === '1' ? 'টার্গেট পাবলিশ হয়েছে!' : 'টার্গেট বন্ধ করা হয়েছে'),
+    'tg-del-ask': id => confirmBox('এই টার্গেটটি মুছে ফেলবেন?', 'মুছুন', 'tg-del', id),
+    'tg-del': id => act('admin', 'admin_delete_target', { p_id: id }, 'টার্গেট মুছে ফেলা হয়েছে'),
     'user-detail': id => { const i = id.indexOf(':'); return showUserDetail(id.slice(0, i), id.slice(i + 1)); },
     'dl-user': id => { const i = id.indexOf(':'); return exportUserCsv(id.slice(0, i), id.slice(i + 1)); },
     'cust-reset-ask': ph => modal(`<h3>পাসওয়ার্ড রিসেট / আনলক</h3><p class="hint">মোবাইল: <b>${esc(ph)}</b> (নিরাপত্তার জন্য পুরোনো পাসওয়ার্ড এনক্রিপ্টেড থাকে, তাই নতুন পাসওয়ার্ড সেট করুন)</p><form data-form="cust-reset" data-id="${esc(ph)}"><label>নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)<input id="ar-pass" required minlength="8" maxlength="72" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"></label><button class="btn big">রিসেট ও আনলক করুন</button></form>`),
@@ -523,6 +549,10 @@
       p_starts_at: val('ad-start') ? new Date(val('ad-start')).toISOString() : null,
       p_ends_at: val('ad-end') ? new Date(val('ad-end')).toISOString() : null
     }, 'অ্যাড সেভ ও পাবলিশ হয়েছে!'),
+    target: form => act('admin', 'admin_save_target', {
+      p_id: form.dataset.id || null, p_title: val('tg-title'), p_period: val('tg-period'),
+      p_rides: Math.round(Number(val('tg-rides'))), p_bonus: Math.round(Number(val('tg-bonus'))), p_active: $('#tg-active').checked
+    }, 'টার্গেট সেভ হয়েছে!'),
     'cust-reset': form => act('admin', 'admin_reset_customer_pass', { p_phone: form.dataset.id, p_new: val('ar-pass') }, 'পাসওয়ার্ড রিসেট ও আনলক হয়েছে'),
     fare: form => act('admin', 'admin_edit', { p_id: form.dataset.id, p_km: Number(val('e-km')), p_fare: Math.round(Number(val('e-fare'))) }, 'সেভ হলো'),
     settings: () => act('admin', 'admin_save_settings', { p_base_fare: Math.round(Number(val('c-bf'))), p_base_km: Number(val('c-bk')), p_per_km: Number(val('c-pk')), p_max_km: Number(val('c-mk')), p_commission: Number(val('c-cm')), p_phone: val('c-ph'), p_auto: $('#c-auto').checked, p_radius: Number(val('c-rad')) }, 'সেটিং সেভ হলো')
