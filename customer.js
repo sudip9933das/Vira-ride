@@ -204,7 +204,8 @@
     pinT = setTimeout(async () => {
       let p; try { p = await V.geo.reverse(c.lat, c.lng); } catch (e) { p = { name: 'ম্যাপে বাছা জায়গা', sub: `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`, lat: c.lat, lng: c.lng }; }
       if (n !== pinSeq || T.pin !== P) return;
-      P.place = p; set(p.name, p.sub, true);
+      const coords = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+      P.place = p; set(p.name, p.sub && p.sub !== coords ? `${p.sub} · ${coords}` : coords, true);
     }, 600);
   }
   V.openPin = (target) => {
@@ -221,7 +222,9 @@
       map: { markers: [], fit: [[P.start.lat, P.start.lng]], fitKey: 'pin:' + P.id, zoom: 17, onMove: pinMoved },
       html: `<div class="float-top"><button class="fab" data-act="back" aria-label="পিছনে">${icon('back')}</button><span class="tip">ম্যাপ সরিয়ে পিন বসান</span><button class="fab" data-act="pingps" aria-label="আমার অবস্থান">${icon('target')}</button></div>
         <div class="centerpin ${P.target}" aria-hidden="true"><b></b><i></i></div>
-        <section class="sheet"><h2>${title}</h2><div class="addr"><b id="pinname">${esc(P.place ? P.place.name : 'জায়গার নাম খোঁজা হচ্ছে…')}</b><small id="pinsub">${esc(P.place ? P.place.sub : '')}</small></div>
+        <section class="sheet"><h2>${title}</h2>
+        <form data-form="pinjump" style="display:flex;gap:8px;margin-bottom:8px"><input id="pincoord" data-keep style="flex:1;margin:0;font-size:14px" placeholder="কোঅর্ডিনেট (22.071, 87.336) বা DIGIPIN" aria-label="কোঅর্ডিনেট বা DIGIPIN"><button class="btn" style="padding:10px 14px;white-space:nowrap">পিন করুন</button></form>
+        <div class="addr"><b id="pinname">${esc(P.place ? P.place.name : 'জায়গার নাম খোঁজা হচ্ছে…')}</b><small id="pinsub">${esc(P.place ? P.place.sub : '')}</small></div>
         ${P.target === 'place' ? '<input id="pinlabel" data-keep maxlength="60" placeholder="জায়গার নাম, যেমন: বেলদা হাসপাতাল" aria-label="জায়গার নাম">' : ''}
         <button class="btn big" id="pinok" data-act="pinok" ${P.place ? '' : 'disabled'}>এই জায়গা কনফার্ম করুন</button></section>`
     };
@@ -260,6 +263,15 @@
   };
   V.enter.quote = () => { setTimeout(getQuote); };
 
+  V.forms.pinjump = () => {
+    const P = T.pin; if (!P) return;
+    const pt = V.parseLocInput(val('pincoord'));
+    if (!pt) { toast('সঠিক কোঅর্ডিনেট (যেমন: 22.0714, 87.3369) বা ১০ অক্ষরের DIGIPIN দিন'); return; }
+    P.place = null;
+    V.map.recenter(pt, 18);
+    pinMoved({ lat: pt.lat, lng: pt.lng });
+    toast(pt.kind === 'digipin' ? `DIGIPIN ${pt.code}-এ পিন বসানো হয়েছে` : 'কোঅর্ডিনেটে পিন বসানো হয়েছে');
+  };
   V.forms.clogin = async () => {
     const u = await api.rpc('customer', 'customer_login', { p_phone: val('c-phone'), p_password: document.getElementById('c-pass').value });
     if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login');

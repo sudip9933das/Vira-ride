@@ -30,17 +30,61 @@
       lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
   }
 
+  const DIGIPIN_GRID = [
+    ['F', 'C', '9', '8'],
+    ['J', '3', '2', '7'],
+    ['K', '4', '5', '6'],
+    ['L', 'M', 'P', 'T']
+  ];
+  V.decodeDigipin = (code) => {
+    const s = String(code || '').toUpperCase().replace(/[\s-]/g, '');
+    if (!/^[2-9CFJKLMPT]{10}$/.test(s)) return null;
+    let minLat = 2.5, maxLat = 38.5, minLon = 63.5, maxLon = 99.5;
+    for (let i = 0; i < 10; i++) {
+      let r = -1, c = -1;
+      for (let row = 0; row < 4; row++) {
+        const idx = DIGIPIN_GRID[row].indexOf(s[i]);
+        if (idx !== -1) { r = row; c = idx; break; }
+      }
+      if (r === -1) return null;
+      const latDiv = (maxLat - minLat) / 4, lonDiv = (maxLon - minLon) / 4;
+      const nMaxLat = maxLat - r * latDiv;
+      minLat = nMaxLat - latDiv; maxLat = nMaxLat;
+      const nMinLon = minLon + c * lonDiv;
+      minLon = nMinLon; maxLon = nMinLon + lonDiv;
+    }
+    return { lat: Number(((minLat + maxLat) / 2).toFixed(6)), lng: Number(((minLon + maxLon) / 2).toFixed(6)), kind: 'digipin', code: `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}` };
+  };
+  V.parseLocInput = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const cm = s.match(/(-?\d{1,2}\.\d{2,})\s*°?\s*[NSns]?\s*[,\s]\s*(-?\d{1,3}\.\d{2,})\s*°?\s*[EWew]?/);
+    if (cm) {
+      const lat = Number(cm[1]), lng = Number(cm[2]);
+      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng, kind: 'coords' };
+    }
+    const dp = V.decodeDigipin(s);
+    if (dp) return dp;
+    const dm = s.toUpperCase().match(/\b([2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{4})\b/);
+    if (dm) return V.decodeDigipin(dm[1]);
+    return null;
+  };
+
   V.geo = {
     trial: !KEY,
     /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */
     async search(q, area) {
       const { lat, lng, radius } = area;
-      // 1. Direct coordinates or Google Maps link paste (e.g. "22.0714, 87.3369" or "@22.0714,87.3369")
-      const cm = String(q).match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
-      if (cm) {
-        const plat = Number(cm[1]), plng = Number(cm[2]);
-        if (Math.abs(plat) <= 90 && Math.abs(plng) <= 180) {
-          try { return [await this.reverse(plat, plng)]; } catch (e) { return [{ name: 'ম্যাপে বাছা জায়গা', sub: `${plat.toFixed(5)}, ${plng.toFixed(5)}`, lat: plat, lng: plng }]; }
+      // 1. Direct coordinates, Google Maps link, or India Post DIGIPIN
+      const parsed = V.parseLocInput(q);
+      if (parsed) {
+        const { lat: plat, lng: plng } = parsed;
+        try {
+          const p = await this.reverse(plat, plng);
+          if (parsed.kind === 'digipin') p.sub = `DIGIPIN ${parsed.code}` + (p.sub ? ' · ' + p.sub : '');
+          return [p];
+        } catch (e) {
+          return [{ name: parsed.kind === 'digipin' ? `DIGIPIN ${parsed.code}` : 'ম্যাপে বাছা জায়গা', sub: `${plat.toFixed(5)}, ${plng.toFixed(5)}`, lat: plat, lng: plng }];
         }
       }
       const dy = radius / 111, dx = radius / (111 * Math.cos(lat * Math.PI / 180));
