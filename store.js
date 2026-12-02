@@ -169,6 +169,16 @@
         if (!b || !['new', 'forwarded', 'accepted'].includes(b.status)) return false;
         b.status = 'cancelled'; b.cancelled_by = 'customer'; return true;
       },
+      customer_accept_fare(s, a) {
+        const b = s.bookings.find(x => x.id === a.p_id && x.token === a.p_token);
+        if (!b || !b.fare_req_amount || !['new', 'forwarded'].includes(b.status)) return false;
+        b.fare = Number(b.fare_req_amount); b.fare_req_amount = null; return true;
+      },
+      rider_fare_request(s, a) {
+        const r = me(s), b = s.bookings.find(x => x.id === a.p_id);
+        if (!b || b.status !== 'forwarded' || !(Number(a.p_fare) > 0)) return false;
+        b.fare_req_amount = Math.round(Number(a.p_fare)); b.fare_req_rider = r.name; b.fare_req_at = now(); return true;
+      },
       rate_booking(s, a) {
         const b = s.bookings.find(x => x.id === a.p_id && x.token === a.p_token);
         if (!b || b.status !== 'completed' || b.rating) return false;
@@ -278,7 +288,7 @@
         const b = s.bookings.find(x => x.id === a.p_id);
         if (a.p_rider && !s.riders.some(r => r.id === a.p_rider && r.approved && !r.blocked)) fail('bad_rider');
         if (!b || !['new', 'forwarded', 'accepted'].includes(b.status)) return false;
-        Object.assign(b, { status: 'forwarded', offered_to: a.p_rider || null, rider_id: null, tries: 0, skipped: [], arrived_at: null }); return true;
+        Object.assign(b, { status: 'forwarded', offered_to: a.p_rider || null, rider_id: null, tries: 0, skipped: [], arrived_at: null, forwarded_at: now() }); return true;
       },
       admin_edit(s, a) {
         const b = s.bookings.find(x => x.id === a.p_id);

@@ -37,10 +37,18 @@
   const rideMsg = b => `VIRA Ride ${b.code}\nপিকআপ: ${b.pickup}${has(b, 'pickup') ? '\n' + mapPoint(b.pickup_lat, b.pickup_lng) : ''}\nগন্তব্য: ${b.drop_loc}${has(b, 'drop') ? '\n' + mapPoint(b.drop_lat, b.drop_lng) : ''}\n${b.km} km | ভাড়া ${money(b.fare)}\nসময়: ${b.scheduled_at ? when(b.scheduled_at) : 'এখনই'}${b.note ? '\nনোট: ' + b.note : ''}\nঅ্যাপে Accept করুন।`;
   const FILTERS = { live: ['চালু', b => OPEN.includes(b.status)], new: ['নতুন', b => b.status === 'new'], run: ['রাইডে', b => ['accepted', 'started'].includes(b.status)], completed: ['শেষ', b => b.status === 'completed'], cancelled: ['বাতিল', b => b.status === 'cancelled'] };
 
+  const autoFwdDone = new Set();
   function adminCard(b) {
     const open = OPEN.includes(b.status), waiting = ['new', 'forwarded'].includes(b.status), id = esc(b.id);
+    const age = Math.max(0, Math.floor((Date.now() - new Date(b.created_at)) / 1000));
+    const urgent = waiting && !b.scheduled_at && age >= 10;
+    const rem10 = Math.max(0, 10 - age);
     const state = b.status === 'forwarded' ? chip(b.status, b.offered_to ? esc(riderName(b.offered_to)) + '-কে পাঠানো' : 'সব রাইডারকে পাঠানো') : chip(b.status);
-    return `<article class="card b-${b.status}"><div class="head"><span><b>${esc(b.code)}</b><small>${when(b.created_at)}</small></span>${state}</div>
+    const admTimer = waiting && !b.scheduled_at ? (urgent
+      ? `<div class="tbar red" data-admtimer="${esc(b.created_at)}" data-admst="${esc(b.status)}"><span>🔴 ১০ সেকেন্ড পার — দ্রুত অ্যাকশন নিন!</span><b>${age}s</b></div>`
+      : `<div class="tbar" data-admtimer="${esc(b.created_at)}" data-admst="${esc(b.status)}"><span>⏱️ অটো-ব্রডকাস্ট হবে</span><b>${rem10}s</b></div>`) : '';
+    const fareReqBox = waiting && b.fare_req_amount ? `<div class="warn" style="margin:6px 0"><b>💰 ভাড়া বাড়ানোর অনুরোধ:</b> ${esc(b.fare_req_rider || 'রাইডার')} ${money(b.fare_req_amount)} চেয়েছেন <button class="pill solid" style="margin-left:6px" data-act="approve-fare" data-id="${id}" data-n="${Number(b.fare_req_amount)}">অনুমোদন (${money(b.fare_req_amount)})</button></div>` : '';
+    return `<article class="card b-${b.status}${urgent ? ' urgent-blink' : ''}" data-acard="${id}" data-acreated="${esc(b.created_at)}" data-await="${waiting && !b.scheduled_at ? 1 : 0}"><div class="head"><span><b>${esc(b.code)}</b><small>${when(b.created_at)}</small></span>${state}</div>${admTimer}${fareReqBox}
       ${person(b.customer_name, b.phone, `নমস্কার, VIRA Ride থেকে বলছি। বুকিং ${b.code}`)}
       ${trip(b)}${meta(b)}
       ${has(b, 'pickup') && has(b, 'drop') ? `<div class="links"><a ${ext} href="${mapPoint(b.pickup_lat, b.pickup_lng)}">${icon('pin')} পিকআপ ম্যাপ</a><a ${ext} href="https://www.google.com/maps/dir/?api=1&origin=${Number(b.pickup_lat)},${Number(b.pickup_lng)}&destination=${Number(b.drop_lat)},${Number(b.drop_lng)}">${icon('map')} পুরো রাস্তা</a></div>` : ''}
@@ -332,11 +340,31 @@
     return paths[b.id];
   }
 
+  const offerSeenAt = {}, pausedOffers = {};
+  function offerStartMs(b) {
+    if (b.forwarded_at) return new Date(b.forwarded_at).getTime();
+    if (!offerSeenAt[b.id]) offerSeenAt[b.id] = Date.now();
+    return offerSeenAt[b.id];
+  }
   function offerCard(b, selected, noPreview) {
     const id = esc(b.id);
-    return `<article class="card offer ${selected ? 'sel' : ''}"><div class="head"><strong>${money(b.fare)}</strong>${chip('new', b.direct ? 'শুধু আপনার জন্য' : 'নতুন রাইড')}</div>
-      <div class="metrics"><span><b>${fix && has(b, 'pickup') ? kmText(V.straightKm(fix, point(b, 'pickup'))) : '–'}</b>পিকআপ (সোজা)</span><span><b>${esc(b.km)} km</b>ট্রিপ</span><span><b>${b.pay_pref === 'upi' ? 'UPI' : 'ক্যাশ'}</b>পেমেন্ট</span></div>
+    const startMs = offerStartMs(b);
+    const elapsed = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+    const paused = !!pausedOffers[b.id];
+    const rem = Math.max(0, 30 - elapsed);
+    const urgent = !paused && elapsed >= 10;
+    const estMins = Number(b.minutes) || Math.max(1, Math.round((Number(b.km) || 1) * 3));
+    const timerBar = paused
+      ? `<div class="tbar wait" data-otimer="${id}" data-ostart="${startMs}" data-opaused="1"><span>⏳ কনফার্মেশনের অপেক্ষায় (Waiting for Confirmation)</span><b>পজ</b></div>`
+      : urgent
+        ? `<div class="tbar red" data-otimer="${id}" data-ostart="${startMs}" data-opaused="0"><span>🔴 ১০ সেকেন্ড পার! দ্রুত সিদ্ধান্ত নিন</span><b>${rem}s</b></div>`
+        : `<div class="tbar" data-otimer="${id}" data-ostart="${startMs}" data-opaused="0"><span>⏱️ কনফার্ম করার সময় বাকি</span><b>${rem}s</b></div>`;
+    return `<article class="card offer ${selected ? 'sel' : ''}${urgent ? ' urgent-blink' : ''}" data-ocard="${id}" data-ostart="${startMs}" data-opaused="${paused ? 1 : 0}"><div class="head"><strong>${money(b.fare)}</strong>${chip('new', b.direct ? 'শুধু আপনার জন্য' : 'নতুন রাইড')}</div>
+      ${timerBar}
+      <div class="metrics"><span><b>${esc(b.km)} km</b>দূরত্ব</span><span><b>~${estMins} মিনিট</b>আনুমানিক সময়</span><span><b>${fix && has(b, 'pickup') ? kmText(V.straightKm(fix, point(b, 'pickup'))) : (b.pay_pref === 'upi' ? 'UPI' : 'ক্যাশ')}</b>${fix && has(b, 'pickup') ? 'পিকআপ (সোজা)' : 'পেমেন্ট'}</span></div>
       ${trip(b)}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}
+      ${b.fare_req_amount ? `<p class="note warn">💰 ভাড়া বাড়ানোর অনুরোধ পাঠানো হয়েছে: <b>${money(b.fare_req_amount)}</b></p>` : ''}
+      <div class="offer-tools"><button type="button" class="callbtn" data-act="call-offer" data-id="${id}">📞 কাস্টমারকে কল</button><button type="button" class="farebtn" data-act="req-fare" data-id="${id}">💰 ভাড়া বাড়ান</button></div>
       <div class="row"><button class="btn ghost" data-act="skip" data-id="${id}">নেব না</button>${selected || noPreview ? '' : `<button class="btn ghost" data-act="preview" data-id="${id}">ম্যাপ</button>`}<button class="btn grow" data-act="accept" data-id="${id}">Accept করুন</button></div></article>`;
   }
   const fmtWait = (at, freeM) => {
@@ -362,13 +390,60 @@
         <button class="link red" data-act="release-ask" data-id="${id}">এই রাইড ছেড়ে দিন</button>`}
       <button class="btn danger big" data-act="sos">${icon('alert')} SOS</button></article>`;
   }
-  setInterval(() => {
+  setInterval(async () => {
     document.querySelectorAll('[data-wait]').forEach(el => {
       const [t, note, over] = fmtWait(el.dataset.wait, Number(el.dataset.free) || 5);
       el.classList.toggle('over', over);
       const b = el.querySelector('b'), s = el.querySelector('small');
       if (b) b.textContent = t; if (s) s.textContent = note;
     });
+    // Admin 10s countdown, red blink & auto-broadcast
+    if (V.APP === 'admin' && S.admin && S.admin.bookings) {
+      document.querySelectorAll('[data-admtimer]').forEach(el => {
+        const age = Math.max(0, Math.floor((Date.now() - new Date(el.dataset.admtimer)) / 1000));
+        const rem10 = Math.max(0, 10 - age);
+        const card = el.closest('[data-acard]');
+        if (age >= 10) {
+          el.classList.add('red');
+          if (card) card.classList.add('urgent-blink');
+          const sp = el.querySelector('span'), b = el.querySelector('b');
+          if (sp) sp.textContent = V.tr ? V.tr('🔴 ১০ সেকেন্ড পার — দ্রুত অ্যাকশন নিন!') : '🔴 ১০ সেকেন্ড পার — দ্রুত অ্যাকশন নিন!';
+          if (b) b.textContent = age + 's';
+        } else {
+          const b = el.querySelector('b'); if (b) b.textContent = rem10 + 's';
+        }
+      });
+      for (const b of S.admin.bookings) {
+        if (b.status === 'new' && !b.scheduled_at && !autoFwdDone.has(b.id)) {
+          const age = Math.floor((Date.now() - new Date(b.created_at)) / 1000);
+          if (age >= 10) {
+            autoFwdDone.add(b.id);
+            try {
+              await api.rpc('admin', 'admin_forward', { p_id: b.id, p_rider: null });
+              toast(`⏱️ ১০ সেকেন্ড পার — ${b.code} সব রাইডারকে ব্রডকাস্ট হয়েছে!`);
+              S.adminVer = null; await refresh();
+            } catch (e) {}
+          }
+        }
+      }
+    }
+    // Rider 30s countdown & red blink after 10s
+    if (V.APP === 'rider') {
+      document.querySelectorAll('[data-otimer]').forEach(el => {
+        if (el.dataset.opaused === '1') return;
+        const startMs = Number(el.dataset.ostart) || Date.now();
+        const elapsed = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+        const rem = Math.max(0, 30 - elapsed);
+        const card = el.closest('[data-ocard]');
+        const sp = el.querySelector('span'), b = el.querySelector('b');
+        if (elapsed >= 10) {
+          el.classList.add('red');
+          if (card) card.classList.add('urgent-blink');
+          if (sp) sp.textContent = V.tr ? V.tr(rem > 0 ? '🔴 ১০ সেকেন্ড পার! দ্রুত সিদ্ধান্ত নিন' : '⏱️ সময় শেষ') : (rem > 0 ? '🔴 ১০ সেকেন্ড পার! দ্রুত সিদ্ধান্ত নিন' : '⏱️ সময় শেষ');
+        }
+        if (b) b.textContent = rem + 's';
+      });
+    }
   }, 1000);
 
   function riderHome() {
@@ -565,7 +640,28 @@
     reset: () => { api.reset(); gpsSync(false); S.admin = null; S.rider = null; S.authed = {}; S.rides = []; S.adminVer = null; S.seen = null; if (S.trip) { S.trip.pickup = S.trip.drop = null; S.trip.gpsTried = false; } go(V.APP_HOME); toast('ডেমো নতুন হলো'); api.rpc('customer', 'get_settings').then(s => { S.settings = s; render(); }); },
     online: id => act('rider', 'rider_set_online', { p_on: id === '1' }),
     preview: id => { S.preview = id; render(); const sh = $('.sheet'); if (sh) sh.scrollTop = 0; },
-    accept: async id => { const o = await act('rider', 'rider_accept', { p_id: id }, 'রাইড আপনার! কাস্টমারকে কল করুন'); if (o && o.ok && V.sfx) V.sfx('accepted'); return o; },
+    accept: async id => { delete pausedOffers[id]; const o = await act('rider', 'rider_accept', { p_id: id }, 'রাইড আপনার! কাস্টমারকে কল করুন'); if (o && o.ok && V.sfx) V.sfx('accepted'); return o; },
+    'call-offer': id => {
+      const b = S.rider && S.rider.offers.find(x => x.id === id); if (!b) return;
+      pausedOffers[id] = true;
+      toast('টাইমার পজ করা হয়েছে · কনফার্মেশনের অপেক্ষায়');
+      render();
+      if (b.phone) window.location.href = tel(b.phone);
+    },
+    'req-fare': id => {
+      const b = S.rider && S.rider.offers.find(x => x.id === id); if (!b) return;
+      const curF = Math.round(Number(b.fare) || 0);
+      modal(`<h3>💰 ভাড়া বাড়ানোর অনুরোধ</h3><p class="note">বর্তমান ভাড়া: <b>${money(curF)}</b> (${esc(b.km)} km)</p><form data-form="riderfare" data-id="${esc(id)}">
+        <div class="row" style="margin:8px 0 12px"><button type="button" class="pill" data-act="rf-add" data-id="${curF + 10}">+₹10 (${money(curF + 10)})</button><button type="button" class="pill" data-act="rf-add" data-id="${curF + 20}">+₹20 (${money(curF + 20)})</button><button type="button" class="pill" data-act="rf-add" data-id="${curF + 30}">+₹30 (${money(curF + 30)})</button></div>
+        <label>নতুন ভাড়া লিখুন (₹)<input id="rf-new" type="number" min="${curF + 1}" step="1" required value="${curF + 10}"></label>
+        <button class="btn big">অনুরোধ পাঠান</button></form>`);
+    },
+    'rf-add': id => { const el = $('#rf-new'); if (el) el.value = id; },
+    'approve-fare': (id, el) => {
+      const b = findB(id); if (!b) return;
+      const nf = Math.round(Number(el.dataset.n) || b.fare);
+      return act('admin', 'admin_edit', { p_id: id, p_km: Number(b.km), p_fare: nf }, 'নতুন ভাড়া অনুমোদন হয়েছে!');
+    },
     skip: id => act('rider', 'rider_skip', { p_id: id }),
     arrived: id => act('rider', 'rider_arrived', { p_id: id }, 'কাস্টমারকে জানানো হলো'),
     'release-ask': id => confirmBox('রাইড ছেড়ে দেবেন? অ্যাডমিন অন্য কাউকে পাঠাবেন।', 'ছেড়ে দিন', 'release', id),
@@ -596,6 +692,7 @@
     }, 'টার্গেট সেভ হয়েছে!'),
     'cust-reset': form => act('admin', 'admin_reset_customer_pass', { p_phone: form.dataset.id, p_new: val('ar-pass') }, 'পাসওয়ার্ড রিসেট ও আনলক হয়েছে'),
     fare: form => act('admin', 'admin_edit', { p_id: form.dataset.id, p_km: Number(val('e-km')), p_fare: Math.round(Number(val('e-fare'))) }, 'সেভ হলো'),
+    riderfare: form => act('rider', 'rider_fare_request', { p_id: form.dataset.id, p_fare: Math.round(Number(val('rf-new'))) }, 'ভাড়া বাড়ানোর অনুরোধ পাঠানো হয়েছে!'),
     refset: () => act('admin', 'admin_save_ref_settings', { p_enabled: $('#rf-on').checked, p_discount: Math.round(Number(val('rf-amt'))) }, 'রেফার সেটিং সেভ হয়েছে!'),
     tkreply: form => act('admin', 'admin_reply_ticket', { p_id: form.dataset.id, p_status: val('tk-st'), p_reply: val('tk-ans') }, 'উত্তর পাঠানো হয়েছে!'),
     rsupport: async () => {

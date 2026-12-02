@@ -171,7 +171,7 @@
       ${recent.length ? `<h4>সাম্প্রতিক</h4>${recent.map((p, i) => placeRow(p, i, 'recent', 'choose')).join('')}` : ''}
       ${q.length >= 3 ? `<h4>ম্যাপের ফলাফল</h4>${T.searching ? '<p class="hint">খোঁজা হচ্ছে…</p>' : T.results === null ? '' : T.results.length ? T.results.map((p, i) => placeRow(p, i, 'found', 'choose')).join('') : '<p class="hint">কিছু পাওয়া যায়নি। "ম্যাপে বেছে নিন" ব্যবহার করুন।</p>'}` : q ? '<p class="hint">কমপক্ষে ৩টি অক্ষর লিখুন</p>' : ''}`;
   }
-  const showResults = () => { const el = $('#results'); if (el) el.innerHTML = resultsHtml(); };
+  const showResults = () => { const el = $('#results'); if (el) el.innerHTML = V.tr ? V.tr(resultsHtml()) : resultsHtml(); };
   let searchT, seq = 0;
   function typed(text) {
     T.query = text; T[T.field] = null; T.quote = null;
@@ -199,7 +199,7 @@
     const P = T.pin; if (!P) return;
     if (P.place && V.straightKm(P.place, c) < .008) return;
     P.place = null; P.at = c; const n = ++pinSeq; clearTimeout(pinT);
-    const set = (a, b, ok) => { const x = $('#pinname'), y = $('#pinsub'), z = $('#pinok'); if (x) x.textContent = a; if (y) y.textContent = b; if (z) z.disabled = !ok; };
+    const set = (a, b, ok) => { const x = $('#pinname'), y = $('#pinsub'), z = $('#pinok'); if (x) x.textContent = V.tr ? V.tr(a) : a; if (y) y.textContent = V.tr ? V.tr(b) : b; if (z) z.disabled = !ok; };
     set('জায়গার নাম খোঁজা হচ্ছে…', '', false);
     pinT = setTimeout(async () => {
       let p; try { p = await V.geo.reverse(c.lat, c.lng); } catch (e) { p = { name: 'ম্যাপে বাছা জায়গা', sub: `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`, lat: c.lat, lng: c.lng }; }
@@ -374,6 +374,8 @@
       map: { markers, path: local.path, fit, fitKey: `ride:${b.id}:${b.status}:${hasR}` },
       html: `<div class="float-top"><button class="fab" data-act="home" aria-label="হোম">${icon('back')}</button><span></span><button class="pill solid" data-act="allrides">সব রাইড</button></div>
         <section class="sheet tall"><div class="status ${searching ? 'searching' : ''}">${searching ? '<div class="radar"><i></i><i></i><span>🏍️</span></div>' : ''}<div><h2>${h}</h2><p>${sub}</p></div>${searching ? '<div class="bar"><i></i></div>' : ''}</div>
+        ${searching && !b.scheduled_at ? (() => { const rem = Math.max(0, 60 - Math.floor((Date.now() - new Date(b.created_at)) / 1000)); return `<div class="tbar ${rem <= 15 ? 'red' : ''}" data-ctimer="${esc(b.created_at)}" data-cid="${esc(b.id)}"><span>⏱️ রাইডার খোঁজার সময় বাকি</span><b>00:${String(rem).padStart(2, '0')}</b></div>`; })() : ''}
+        ${searching && b.fare_req_amount && Number(b.fare_req_amount) > Number(b.fare) ? `<div class="card" style="margin:8px 0;border-color:#f59e0b;background:#fffbeb"><b>💰 রাইডার ভাড়া বাড়ানোর অনুরোধ করেছেন</b><p class="note" style="margin:4px 0 8px">প্রস্তাবিত নতুন ভাড়া: <b>${money(b.fare_req_amount)}</b> (আগের ভাড়া ${money(b.fare)})</p><button class="btn big" data-act="accept-fare" data-id="${esc(b.id)}">নতুন ভাড়া (${money(b.fare_req_amount)}) মেনে নিন</button></div>` : ''}
         ${b.scheduled_at ? `<p class="hint">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}
         ${riderBox(b)}
         ${b.otp && b.status === 'accepted' ? `<div class="otp"><span>রাইড শুরুর OTP<small>রাইডার এলে তবেই বলুন</small></span><b>${esc(b.otp)}</b></div>` : ''}
@@ -487,6 +489,7 @@
     allrides: () => { T.list = true; render(); window.scrollTo(0, 0); },
     'cancel-ask': id => confirmBox('বুকিং বাতিল করবেন?', 'হ্যাঁ, বাতিল', 'cancel', id),
     cancel: async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_cancel', { p_id: id, p_token: m.token }); V.closeModal(); toast(ok ? 'বুকিং বাতিল হয়েছে' : 'এখন আর বাতিল করা যাবে না'); await refresh(); },
+    'accept-fare': async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_accept_fare', { p_id: id, p_token: m.token }); toast(ok ? 'নতুন ভাড়া অনুমোদন হয়েছে!' : 'আপডেট করা যায়নি'); await refresh(); },
     rate: async (id, el) => { const m = myRides().find(x => x.id === id); if (!m) return; const n = Number(el.dataset.n); await api.rpc('customer', 'rate_booking', { p_id: id, p_token: m.token, p_stars: n }); if (n === 5 && V.confetti) V.confetti(); toast('ধন্যবাদ!'); await refresh(); }
   });
 
@@ -508,4 +511,32 @@
     if (q && T.field !== q) { T.field = q; const v = e.target.value.trim(); if (!T[q] && v) typed(v); else { T.query = ''; T.results = null; showResults(); } }
   });
   window.addEventListener('hashchange', () => { if (route() === 'rides' && T.list && !S.pending) T.list = false; });
+
+  const autoCancelDone = new Set();
+  setInterval(async () => {
+    if (V.APP !== 'customer') return;
+    document.querySelectorAll('[data-ctimer]').forEach(el => {
+      const rem = Math.max(0, 60 - Math.floor((Date.now() - new Date(el.dataset.ctimer)) / 1000));
+      el.classList.toggle('red', rem <= 15);
+      const b = el.querySelector('b'); if (b) b.textContent = '00:' + String(rem).padStart(2, '0');
+    });
+    const list = S.rides || [];
+    for (const r of list) {
+      if (!['new', 'forwarded'].includes(r.status) || r.scheduled_at) continue;
+      const age = Math.floor((Date.now() - new Date(r.created_at)) / 1000);
+      if (age >= 60 && !autoCancelDone.has(r.id)) {
+        autoCancelDone.add(r.id);
+        const m = myRides().find(x => x.id === r.id);
+        if (!m) continue;
+        try {
+          const ok = await api.rpc('customer', 'customer_cancel', { p_id: r.id, p_token: m.token });
+          if (ok) {
+            await refresh();
+            modal(`<div class="center"><div style="font-size:44px;margin-bottom:6px">😔</div><h3>কোনো রাইডার অ্যাভেলেবল নেই</h3><p class="note" style="margin:10px 0 14px">১ মিনিটের মধ্যে কোনো রাইডার সাড়া না দেওয়ায় আপনার বুকিং (${esc(r.code)}) অটোমেটিক বাতিল করা হয়েছে। অনুগ্রহ করে একটু পরে আবার চেষ্টা করুন।</p><button class="btn big" data-act="close">ঠিক আছে</button></div>`);
+          }
+        } catch (e) {}
+      }
+    }
+  }, 1000);
+
 })();
