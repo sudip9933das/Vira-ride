@@ -87,6 +87,25 @@
   const placeRow = (p, i, kind, act) => `<button type="button" class="place" data-act="${act}" data-id="${kind}:${i}"><span class="pic">${icon(kind === 'recent' ? 'clock' : 'pin')}</span><span><b>${esc(p.name || p.n)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span>${T.pickup ? `<em>${kmText(V.straightKm(T.pickup, p))}</em>` : ''}</button>`;
   const saved = () => (S.settings.places || []).map(p => ({ name: p.n, lat: p.lat, lng: p.lng, sub: '' }));
   const activeRide = () => S.rides.find(b => OPEN.includes(b.status));
+  const savedHomeWork = () => read('vira_hw', {});
+  const setHomeWork = (k, p) => { const d = savedHomeWork(); if (p) d[k] = { name: p.name, sub: p.sub || '', lat: p.lat, lng: p.lng }; else delete d[k]; ls.set('vira_hw', JSON.stringify(d)); };
+  function greetingText() {
+    const h = new Date().getHours();
+    return h >= 5 && h < 12 ? 'সুপ্রভাত' : h >= 12 && h < 17 ? 'শুভ দুপুর' : h >= 17 && h < 21 ? 'শুভ সন্ধ্যা' : 'শুভ রাত্রি';
+  }
+  const SEARCH_HINTS = ['কোথায় যাবেন?', 'বেলদা স্টেশন যাবেন?', 'বেলদা হাসপাতাল?', 'বেলদা কলেজ?', 'বেলদা বাজার?'];
+  let hintIdx = 0;
+  setInterval(() => {
+    const el = $('#wherelbl');
+    if (!el) return;
+    hintIdx = (hintIdx + 1) % SEARCH_HINTS.length;
+    el.classList.add('fade');
+    setTimeout(() => {
+      if (!document.getElementById('wherelbl')) return;
+      el.textContent = V.tr ? V.tr(SEARCH_HINTS[hintIdx]) : SEARCH_HINTS[hintIdx];
+      el.classList.remove('fade');
+    }, 180);
+  }, 3200);
 
   V.views.book = () => {
     if (needCustAuth()) return viewCustomerAuth();
@@ -95,18 +114,38 @@
     const quick = saved().slice(0, 6);
     const recent = read('vira_recent', []).map((p, i) => ({ p, i })).filter(x => !quick.some(s => V.straightKm(s, x.p) < .05)).slice(0, 3);
     const markers = []; if (p) markers.push(pt('pickup', p)); else if (T.me) markers.push(pt('me', T.me));
+    const u = cust(), fname = u ? u.name.trim().split(/\s+/)[0] : '', hw = savedHomeWork();
+    const shareUrl = location.origin + location.pathname;
+    const refText = `🏍️ VIRA Ride ব্যবহার করুন! বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড। আমার রেফার নম্বর ${u ? u.phone : ''} ব্যবহার করলে পরের রাইডে ₹10 ছাড়!
+অ্যাপ লিংক: ${shareUrl}`;
     return {
       map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 16 : 14 },
       html: `${top()}<section class="sheet"><button class="locate" data-act="locate" aria-label="আমার অবস্থান">${icon('target')}</button>
         ${V.ads ? V.ads.tickerHtml() : ''}
+        <div class="greet"><div><b>${greetingText()}${fname ? ', ' + esc(fname) : ''}!</b><small>আপনার পরবর্তী যাত্রা কোথায়?</small></div><span class="livepill"><i></i>রাইডার প্রস্তুত</span></div>
         ${a ? `<a class="live" href="#rides"><i></i><span><b>${headline(a)[0]}</b><small>${esc(a.drop_loc)}</small></span>দেখুন ›</a>` : ''}
-        <button class="where" data-act="where">${icon('search')}<span>কোথায় যাবেন?</span></button>
+        <button class="where shine" data-act="where">${icon('search')}<span id="wherelbl">${SEARCH_HINTS[hintIdx]}</span></button>
         <button class="pickrow" data-act="edit" data-id="pickup"><i></i><span><small>পিকআপ</small><b>${p ? esc(p.name) : T.gpsTried === 'busy' ? 'অবস্থান খোঁজা হচ্ছে…' : 'পিকআপ বেছে নিন'}</b></span><em>বদলান</em></button>
         ${p && !inArea(p) ? '<p class="warn">পিকআপ আমাদের সার্ভিস এলাকার বাইরে।</p>' : ''}
+        <div class="svcs">
+          <button type="button" data-act="svc" data-id="bike"><span>🏍️</span><b>বাইক রাইড</b><small>৩–৫ মিনিটে</small></button>
+          <button type="button" data-act="svc" data-id="later"><span>🕒</span><b>শিডিউল</b><small>আগাম বুকিং</small></button>
+          <button type="button" data-act="svc" data-id="parcel"><span>📦</span><b>পার্সেল</b><small>দ্রুত ডেলিভারি</small></button>
+        </div>
+        <div class="hwrow">
+          <button type="button" class="hwbtn" data-act="hw" data-id="home"><span>🏠</span><div><b>বাড়ি</b><small>${hw.home ? esc(hw.home.name) : 'সেট করুন'}</small></div></button>
+          <button type="button" class="hwbtn" data-act="hw" data-id="work"><span>💼</span><div><b>অফিস</b><small>${hw.work ? esc(hw.work.name) : 'সেট করুন'}</small></div></button>
+        </div>
         ${quick.length ? `<div class="chips">${quick.map((x, i) => `<button data-act="quick" data-id="saved:${i}">${icon('pin')}${esc(x.name)}</button>`).join('')}</div>` : ''}
         ${recent.map(x => placeRow(x.p, x.i, 'recent', 'quick')).join('')}
         ${V.ads ? V.ads.bannersHtml() : ''}
-        <div class="promo"><img src="hero.jpg" alt=""><div><b>Ride Smart. <em>Ride VIRA.</em></b><small>${S.settings.base_km} km পর্যন্ত ${money(S.settings.base_fare)}, তারপর ₹${esc(S.settings.per_km)}/km</small></div></div>
+        <div class="carousel">
+          <div class="offer-slide s1"><b>⚡ সর্বনিম্ন ভাড়া ${money(S.settings.base_fare)}</b><small>${S.settings.base_km} km পর্যন্ত ${money(S.settings.base_fare)}, তারপর ₹${esc(S.settings.per_km)}/km</small></div>
+          <div class="offer-slide s2"><b>🎁 রেফার করলে ₹10 ছাড়</b><small>বন্ধুদের শেয়ার করুন ও প্রতি রাইডে বাঁচান</small></div>
+          <div class="offer-slide s3"><b>🛡️ ভেরিফায়েড লোকাল রাইডার</b><small>লাইভ ম্যাপ ট্র্যাকিং ও ২৪/৭ SOS সাপোর্ট</small></div>
+        </div>
+        <div class="refcard"><div><b>🎁 বন্ধুদের রেফার করুন</b><small>আপনার রেফার নম্বর: <b>${u ? esc(u.phone) : ''}</b></small></div><a class="pill solid" ${ext} href="${wa('', refText)}">শেয়ার করুন</a></div>
+        <div class="promo"><img src="hero.jpg" alt=""><div><b>Ride Smart. <em>Ride VIRA.</em></b><small>বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড</small></div></div>
       </section>`
     };
   };
@@ -175,7 +214,7 @@
   V.views.pin = () => {
     if (needCustAuth()) return viewCustomerAuth();
     const P = T.pin; if (!P) { setTimeout(() => go('book', true)); return null; }
-    const title = P.target === 'pickup' ? 'পিকআপ পয়েন্ট ঠিক করুন' : P.target === 'drop' ? 'গন্তব্য ঠিক করুন' : 'নতুন জনপ্রিয় জায়গা';
+    const title = P.target === 'pickup' ? 'পিকআপ পয়েন্ট ঠিক করুন' : P.target === 'drop' ? 'গন্তব্য ঠিক করুন' : P.target === 'home' ? 'বাড়ির ঠিকানা সেট করুন' : P.target === 'work' ? 'অফিসের ঠিকানা সেট করুন' : 'নতুন জনপ্রিয় জায়গা';
     return {
       pin: P.target,
       map: { markers: [], fit: [[P.start.lat, P.start.lng]], fitKey: 'pin:' + P.id, zoom: 17, onMove: pinMoved },
@@ -257,6 +296,7 @@
     resetTrip();
     ls.set(RIDES_KEY, JSON.stringify([{ id: out.id, token: out.token, path }].concat(myRides()).slice(0, 20)));
     if (V.sfx) V.sfx('booked');
+    if (V.confetti) V.confetti();
     T.track = out.id; T.list = false; S.rides = [];
     S.pending = `<div class="center"><div class="tick">✓</div><h3>বুকিং কনফার্ম হয়েছে</h3><p>${esc(out.code)} · ${args.p_km} km · <b>${money(out.fare)}</b></p></div>
       <a class="btn wa big" ${ext} data-act="close" href="${wa(S.settings.phone, `নতুন বুকিং ${out.code}\nনাম: ${args.p_name}\nমোবাইল: ${args.p_phone}\nপিকআপ: ${args.p_pickup}\n${mapPoint(a.lat, a.lng)}\nগন্তব্য: ${args.p_drop}\n${mapPoint(b.lat, b.lng)}\n${args.p_km} km | ${money(out.fare)}\nসময়: ${args.p_when ? when(args.p_when) : 'এখনই'}`)}">${icon('chat')} WhatsApp-এও জানান</a><button class="btn ghost big" data-act="close">রাইড ট্র্যাক করুন</button>`;
@@ -305,8 +345,10 @@
     if (needCustAuth()) return viewCustomerAuth();
     const b = !T.list && (S.rides.find(x => x.id === T.track && OPEN.includes(x.status)) || activeRide());
     if (!b) {
+      const doneR = S.rides.filter(x => x.status === 'completed'), totKm = doneR.reduce((t, x) => t + (Number(x.km) || 0), 0).toFixed(1);
+      const sumBar = S.rides.length ? `<div class="stats"><div><b>${S.rides.length}</b>মোট রাইড</div><div><b>${doneR.length}</b>সম্পন্ন</div><div><b>${totKm} km</b>মোট দূরত্ব</div></div>` : '';
       const body = !myRides().length ? '<div class="empty"><img src="rider.jpg" alt=""><h2>এখনো কোনো রাইড নেই</h2><a class="btn" href="#book">প্রথম রাইড বুক করুন</a></div>'
-        : !S.rides.length ? `<div class="empty"><p>${S.error ? esc(S.error) : 'লোড হচ্ছে…'}</p></div>` : history() + '<a class="btn big pad" href="#book">নতুন রাইড</a>';
+        : !S.rides.length ? `<div class="empty"><p>${S.error ? esc(S.error) : 'লোড হচ্ছে…'}</p></div>` : sumBar + history() + '<a class="btn big pad" href="#book">নতুন রাইড</a>';
       return { html: `<div class="page">${header('আমার রাইড', 'home')}${body}</div>` };
     }
     const local = myRides().find(m => m.id === b.id) || {}, r = b.rider || {};
@@ -318,7 +360,7 @@
     return {
       map: { markers, path: local.path, fit, fitKey: `ride:${b.id}:${b.status}:${hasR}` },
       html: `<div class="float-top"><button class="fab" data-act="home" aria-label="হোম">${icon('back')}</button><span></span><button class="pill solid" data-act="allrides">সব রাইড</button></div>
-        <section class="sheet tall"><div class="status ${searching ? 'searching' : ''}"><h2>${h}</h2><p>${sub}</p>${searching ? '<div class="bar"><i></i></div>' : ''}</div>
+        <section class="sheet tall"><div class="status ${searching ? 'searching' : ''}">${searching ? '<div class="radar"><i></i><i></i><span>🏍️</span></div>' : ''}<div><h2>${h}</h2><p>${sub}</p></div>${searching ? '<div class="bar"><i></i></div>' : ''}</div>
         ${b.scheduled_at ? `<p class="hint">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}
         ${riderBox(b)}
         ${b.otp && b.status === 'accepted' ? `<div class="otp"><span>রাইড শুরুর OTP<small>রাইডার এলে তবেই বলুন</small></span><b>${esc(b.otp)}</b></div>` : ''}
@@ -342,7 +384,8 @@
   V.views.settings = () => {
     if (needCustAuth()) return viewCustomerAuth();
     const u = cust();
-    return page('ভাষা ও সেটিংস', `<div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
+    const th = V.getTheme ? V.getTheme() : 'light';
+    return page('ভাষা ও সেটিংস', `<div class="card"><h2 style="margin-bottom:8px">থিম (Theme)</h2><div class="seg"><button type="button" data-act="set-theme" data-id="light" class="${th === 'light' ? 'on' : ''}">☀️ লাইট মোড</button><button type="button" data-act="set-theme" data-id="dark" class="${th === 'dark' ? 'on' : ''}">🌙 ডার্ক মোড</button></div></div><div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
       ${u ? `<div class="card"><h2 style="margin-bottom:10px">অ্যাকাউন্ট</h2><div class="person" style="margin-bottom:10px"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div><button class="btn danger big" data-act="cust-logout">লগআউট</button></div>
       <form class="card" data-form="chpass"><h2 style="margin-bottom:10px">পাসওয়ার্ড বদলান</h2>
         ${pwField('cp-old', 'পুরোনো পাসওয়ার্ড', 'required autocomplete="current-password"')}
@@ -369,6 +412,17 @@
     home: () => go('book'),
     locate: async () => { if (await useGps('pickup')) { V.map.refit(); render(); } },
     where: () => { T.field = T.pickup ? 'drop' : 'pickup'; T.drop = null; T.quote = null; go('search'); },
+    svc: id => {
+      T.form.later = id === 'later';
+      if (id === 'parcel') { T.form.more = true; if (!T.form.note) T.form.note = 'পার্সেল ডেলিভারি: '; }
+      T.field = T.pickup ? 'drop' : 'pickup'; T.drop = null; T.quote = null; go('search');
+    },
+    hw: id => {
+      const p = savedHomeWork()[id];
+      if (!p) return V.openPin(id);
+      setPlace('drop', p);
+      if (T.pickup) { fromSearch = false; go('quote'); } else { T.field = 'pickup'; go('search'); }
+    },
     edit: id => {
       T.field = id; T[id] = null; T.quote = null;
       if (route() === 'quote' && fromSearch) window.history.back(); else go('search', route() === 'quote');
@@ -386,6 +440,7 @@
     pinok: async () => {
       const P = T.pin; if (!P || !P.place) return;
       if (P.target === 'place') return V.savePlace(P.place);
+      if (P.target === 'home' || P.target === 'work') { setHomeWork(P.target, P.place); T.pin = null; toast(P.target === 'home' ? 'বাড়ির ঠিকানা সেভ হয়েছে!' : 'অফিসের ঠিকানা সেভ হয়েছে!'); go('book', true); return; }
       setPlace(P.target, P.place); T.pin = null; next();
     },
     retry: () => { T.quote = null; getQuote(); render(); },
@@ -397,7 +452,7 @@
     allrides: () => { T.list = true; render(); window.scrollTo(0, 0); },
     'cancel-ask': id => confirmBox('বুকিং বাতিল করবেন?', 'হ্যাঁ, বাতিল', 'cancel', id),
     cancel: async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_cancel', { p_id: id, p_token: m.token }); V.closeModal(); toast(ok ? 'বুকিং বাতিল হয়েছে' : 'এখন আর বাতিল করা যাবে না'); await refresh(); },
-    rate: async (id, el) => { const m = myRides().find(x => x.id === id); if (!m) return; await api.rpc('customer', 'rate_booking', { p_id: id, p_token: m.token, p_stars: Number(el.dataset.n) }); toast('ধন্যবাদ!'); await refresh(); }
+    rate: async (id, el) => { const m = myRides().find(x => x.id === id); if (!m) return; const n = Number(el.dataset.n); await api.rpc('customer', 'rate_booking', { p_id: id, p_token: m.token, p_stars: n }); if (n === 5 && V.confetti) V.confetti(); toast('ধন্যবাদ!'); await refresh(); }
   });
 
   document.addEventListener('input', e => {

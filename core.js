@@ -46,6 +46,27 @@
   const msg = e => { const m = (e && e.message) || String(e); return ERR[m] || (/fetch|network/i.test(m) ? ERR.network : m); };
   const STATUS = { new: 'নতুন', forwarded: 'রাইডার খোঁজা হচ্ছে', accepted: 'রাইডার আসছেন', started: 'রাইড চলছে', completed: 'শেষ', cancelled: 'বাতিল' };
 
+  /* ---------- থিম (লাইট / ডার্ক) ---------- */
+  function applyTheme(t) {
+    const dark = t === 'dark';
+    document.body.classList.toggle('dark', dark);
+    try { localStorage.setItem('vira_theme', dark ? 'dark' : 'light'); } catch (e) {}
+  }
+  try { if (localStorage.getItem('vira_theme') === 'dark') document.body.classList.add('dark'); } catch (e) {}
+  const getTheme = () => document.body.classList.contains('dark') ? 'dark' : 'light';
+  /* ---------- কনফেত্তি অ্যানিমেশন ---------- */
+  function confetti() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+    const box = document.createElement('div'); box.className = 'cfbox';
+    const cols = ['#FFD400', '#119c4d', '#ffffff', '#2563eb', '#f59e0b'];
+    for (let i = 0; i < 34; i++) {
+      const p = document.createElement('i');
+      p.style.cssText = `left:${Math.random()*100}%;background:${cols[i%cols.length]};animation-delay:${(Math.random()*0.35).toFixed(2)}s;animation-duration:${(1.1+Math.random()*0.7).toFixed(2)}s;transform:rotate(${Math.random()*360}deg)`;
+      box.appendChild(p);
+    }
+    document.body.appendChild(box);
+    setTimeout(() => box.remove(), 2100);
+  }
   const S = {
     settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
       center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [] },
@@ -189,6 +210,7 @@
   V.act = {
     close: closeModal,
     'set-lang': id => V.setLang && V.setLang(id),
+    'set-theme': id => { applyTheme(id); render(); toast(id === 'dark' ? 'ডার্ক মোড চালু হয়েছে' : 'লাইট মোড চালু হয়েছে'); },
     'ad-click': (id, el) => { if (id) api.rpc('customer', 'campaign_hit', { p_id: id, p_event: 'click' }).catch(() => {}); },
     back: () => { if (history.length > 1) history.back(); else go(APP_HOME); },
     alerts: async () => {
@@ -283,7 +305,7 @@
     }
   };
   Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header,
-    toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn, sfx });
+    toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn, sfx, confetti, getTheme, applyTheme });
 
   V.start = function () {
     document.addEventListener('click', async e => {
@@ -305,7 +327,8 @@
       closeModal(); if (S.pending) { modal(S.pending); S.pending = null; }
       lastHtml = ''; S.seen = null; S.error = ''; document.title = APP === 'admin' ? 'VIRA Admin' : APP === 'rider' ? 'VIRA Rider' : 'VIRA Ride';
       if (document.activeElement) document.activeElement.blur();
-      entered(); render(); window.scrollTo(0, 0); refresh();
+      entered(); render();
+    const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 1100); window.scrollTo(0, 0); refresh();
     });
     window.addEventListener('storage', () => { if (DEMO && V.polls[route()]) refresh(); });
     window.addEventListener('resize', () => { if (document.body.classList.contains('mapmode') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) render(); });

@@ -339,3 +339,72 @@ body:not(.demo-on) .shead{padding-top:calc(10px + var(--safe-t))}
 .waitbox.over{background:#fff3e0;color:#8a4600;border:1px solid #f59e0b}
 .qrim{width:220px;height:220px;margin:10px auto;border:6px solid #fff;border-radius:14px;box-shadow:0 4px 18px #0002}
 @media (min-width:540px){body{border-inline:1px solid var(--line);min-height:100vh}}
+
+/* ---------- ক্রিয়েটিভ অ্যানিমেশন, কার্ড ও ডার্ক মোড ---------- */
+#splash{position:fixed;inset:0;z-index:50;background:#0c0d0f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity .4s ease}
+#splash.out{opacity:0;pointer-events:none}
+#splash img{width:190px;border-radius:18px;animation:sppop .6s ease-out}
+#splash .sline{width:140px;height:4px;background:#26282d;border-radius:99px;overflow:hidden}
+#splash .sline i{display:block;height:100%;width:55%;background:var(--y);border-radius:99px;animation:slide 1s ease-in-out infinite}
+#splash p{font-size:15px;color:#c9ccd1;font-weight:600}#splash em{color:var(--y)}
+@keyframes sppop{from{transform:scale(.86);opacity:0}to{transform:scale(1);opacity:1}}
+
+.greet{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.greet b{display:block;font-size:18px;line-height:1.2}
+.livepill{display:inline-flex;align-items:center;gap:6px;background:#d9f5e4;color:#0a6b34;font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;white-space:nowrap}
+.livepill i{width:8px;height:8px;border-radius:50%;background:var(--g);animation:blink 1.2s infinite}
+#wherelbl{transition:opacity .2s}#wherelbl.fade{opacity:0}
+.where.shine{position:relative;overflow:hidden}
+.where.shine:after{content:'';position:absolute;top:0;left:-80%;width:50%;height:100%;background:linear-gradient(90deg,transparent,#ffffff77,transparent);animation:shine 3.6s ease-in-out infinite}
+@keyframes shine{0%,70%{left:-80%}100%{left:140%}}
+
+.svcs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 10px}
+.svcs button{background:#f7f8f9;border:1px solid var(--line);border-radius:14px;padding:10px 6px;text-align:center;transition:transform .15s,border-color .15s}
+.svcs button:active{transform:scale(.96);border-color:var(--y)}
+.svcs span{display:block;font-size:24px;line-height:1.2;margin-bottom:3px}
+.svcs b{display:block;font-size:13px}
+.svcs small{font-size:11px}
+
+.hwrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.hwbtn{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:9px 11px;text-align:left}
+.hwbtn span{font-size:20px;flex:none}
+.hwbtn div{min-width:0;flex:1}
+.hwbtn b{display:block;font-size:14px}
+.hwbtn small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+
+.carousel{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin:12px 0 4px;padding-bottom:2px;scrollbar-width:none}
+.offer-slide{flex:0 0 84%;scroll-snap-align:start;border-radius:16px;padding:13px 15px;color:#fff}
+.offer-slide b{display:block;font-size:16px;margin-bottom:2px}
+.offer-slide small{color:#ffffffdd;font-size:13px}
+.offer-slide.s1{background:linear-gradient(120deg,#18181b,#3f3f46);border-left:5px solid var(--y)}
+.offer-slide.s2{background:linear-gradient(120deg,#065f46,#119c4d)}
+.offer-slide.s3{background:linear-gradient(120deg,#1e3a8a,#2563eb)}
+
+.refcard{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fffbe6;border:1.5px dashed var(--y);border-radius:14px;padding:11px 13px;margin-top:10px}
+.refcard b{font-size:14px}
+.refcard small{font-size:12px}
+
+.status.searching{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.status.searching>div:nth-child(2){flex:1;min-width:0}
+.status.searching .bar{flex:0 0 100%}
+.radar{position:relative;width:50px;height:50px;display:grid;place-items:center;flex:none}
+.radar span{position:relative;z-index:2;font-size:24px}
+.radar i{position:absolute;inset:0;border-radius:50%;border:2.5px solid var(--y);background:#ffd40022;animation:radar 1.6s ease-out infinite}
+.radar i:nth-child(2){animation-delay:.8s}
+@keyframes radar{from{transform:scale(.45);opacity:1}to{transform:scale(1.4);opacity:0}}
+
+.cfbox{position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden}
+.cfbox i{position:absolute;top:-14px;width:9px;height:14px;border-radius:2px;animation:cfall linear forwards}
+@keyframes cfall{to{transform:translateY(105vh) rotate(540deg);opacity:0}}
+
+/* ---------- ডার্ক মোড ---------- */
+body.dark{--ink:#f3f4f6;--mut:#a1a6b0;--line:#27292f;--bg:#0c0d0f;--card:#16181d;color-scheme:dark}
+body.dark .sheet,body.dark .card,body.dark .phead,body.dark .qwrap,body.dark #results .place,body.dark #modal .panel,body.dark #nav,body.dark .trip,body.dark .mini,body.dark .stats div,body.dark .rules li,body.dark table,body.dark .hwbtn,body.dark .adbanner{background:#16181d;color:var(--ink)}
+body.dark .where,body.dark .qbox,body.dark .seg,body.dark .svcs button,body.dark .pic,body.dark .acts>*,body.dark .online,body.dark .waitbox,body.dark .addr,body.dark .metrics{background:#22252c;color:var(--ink)}
+body.dark .fab,body.dark .locate,body.dark .tip,body.dark .float-top .pill,body.dark .btn.ghost,body.dark .filters button{background:#1e2026;color:var(--ink);border-color:#343740}
+body.dark input:not([type=checkbox]),body.dark textarea,body.dark select{background:#101114;color:#fff;border-color:#343740}
+body.dark .seg button.on,body.dark .filters button.on,body.dark .pill.solid{background:var(--y);color:#111214;border-color:var(--y)}
+body.dark .btn:not(.ghost):not(.danger):not(.wa):not(.dark),body.dark .ava,body.dark .round:not(.g),body.dark th,body.dark .rules span,body.dark .bikeic,body.dark .pic.y,body.dark .adtag{color:#111214}
+body.dark .ridecard,body.dark .refcard,body.dark .adticker{background:#262211;color:#fff}
+body.dark .sheet .confirm{box-shadow:0 0 0 6px #16181d}
+body.dark .leaflet-tile-pane{filter:brightness(.88) contrast(1.05)}
