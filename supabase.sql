@@ -1329,3 +1329,19 @@ grant execute on function public.customer_update_profile(text,uuid,text,text,tex
 grant execute on function public.rider_register(text,text,text,text,text,text,text) to anon, authenticated;
 grant execute on function public.rider_request_profile_update(text,text,text,text,text,text,text,text,text,text) to anon, authenticated;
 grant execute on function public.admin_review_rider_profile(uuid,boolean,text) to anon, authenticated;
+
+-- ===== v34: Admin Reset Rider Password (Supabase Auth) =====
+create or replace function public.admin_reset_rider_pass(p_rider uuid, p_new text) returns boolean
+language plpgsql security definer set search_path = public, auth, extensions as $$
+declare pw text := coalesce(p_new, '');
+begin
+  perform need_admin();
+  if length(pw) < 6 or length(pw) > 72 then raise exception 'weak_pass'; end if;
+  if not exists(select 1 from public.riders where id = p_rider) then return false; end if;
+  update auth.users
+  set encrypted_password = crypt(pw, gen_salt('bf')),
+      updated_at = now()
+  where id = p_rider;
+  return found;
+end $$;
+grant execute on function public.admin_reset_rider_pass(uuid, text) to anon, authenticated;

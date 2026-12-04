@@ -183,6 +183,7 @@
         ['ইমার্জেন্সি নম্বর', r.emergency_contact || 'দেওয়া হয়নি', !!r.emergency_contact],
         ['যোগদানের তারিখ', when(r.created_at)]
       ]) + pendingReqBox(r);
+      resetBtn = `<button class="btn ghost big" data-act="rider-reset-ask" data-id="${esc(r.id)}">🔑 রাইডারের পাসওয়ার্ড রিসেট</button>`;
     } else {
       const c = allCustomers().find(x => x.phone === key); if (!c) return;
       const locked = c.locked_until && new Date(c.locked_until) > Date.now();
@@ -249,7 +250,7 @@
           ${details ? `<p class="note" style="margin:4px 0 6px">${details}</p>` : ''}
           ${pendingReqBox(r)}
           <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b><span>বকেয়া কমিশন: ${money(dueC)}</span><span>${stars.length ? '★ ' + (sum(stars, 'rating') / stars.length).toFixed(1) : ''}</span></div>
-          <div class="acts"><a href="${tel(r.phone)}">কল</a><button data-act="user-detail" data-id="rider:${id}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="rider:${id}">⬇ ডাউনলোড</button><button data-act="comm-ask" data-id="${id}">💰 কমিশন জমা</button><button data-act="verify-rider" data-id="${id}" data-n="${r.verified ? '0' : '1'}">${r.verified ? 'Unverify' : '✓ Verify'}</button>${!r.approved || r.blocked ? `<button class="yes" data-act="rider-set" data-id="${id}">${r.blocked ? 'আনব্লক' : 'অনুমোদন দিন'}</button>` : ''}${!r.blocked ? `<button class="red" data-act="block-ask" data-id="${id}">ব্লক</button>` : ''}</div></article>`;
+          <div class="acts"><a href="${tel(r.phone)}">কল</a><button data-act="user-detail" data-id="rider:${id}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="rider:${id}">⬇ ডাউনলোড</button><button data-act="comm-ask" data-id="${id}">💰 কমিশন জমা</button><button data-act="rider-reset-ask" data-id="${id}">🔑 পাসওয়ার্ড</button><button data-act="verify-rider" data-id="${id}" data-n="${r.verified ? '0' : '1'}">${r.verified ? 'Unverify' : '✓ Verify'}</button>${!r.approved || r.blocked ? `<button class="yes" data-act="rider-set" data-id="${id}">${r.blocked ? 'আনব্লক' : 'অনুমোদন দিন'}</button>` : ''}${!r.blocked ? `<button class="red" data-act="block-ask" data-id="${id}">ব্লক</button>` : ''}</div></article>`;
       }).join('') : '<div class="empty"><p>কোনো রাইডার পাওয়া যায়নি।</p></div>'}`);
   }
 
@@ -782,7 +783,15 @@
     },
     'user-detail': id => { const i = id.indexOf(':'); return showUserDetail(id.slice(0, i), id.slice(i + 1)); },
     'dl-user': id => { const i = id.indexOf(':'); return exportUserCsv(id.slice(0, i), id.slice(i + 1)); },
-    'cust-reset-ask': ph => modal(`<h3>পাসওয়ার্ড রিসেট / আনলক</h3><p class="hint">মোবাইল: <b>${esc(ph)}</b> (নিরাপত্তার জন্য পুরোনো পাসওয়ার্ড এনক্রিপ্টেড থাকে, তাই নতুন পাসওয়ার্ড সেট করুন)</p><form data-form="cust-reset" data-id="${esc(ph)}"><label>নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)<input id="ar-pass" required minlength="8" maxlength="72" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"></label><button class="btn big">রিসেট ও আনলক করুন</button></form>`),
+    'rider-reset-ask': id => {
+      const r = riderOf(id); if (!r) return;
+      modal(`<h3>🔑 রাইডারের পাসওয়ার্ড রিসেট</h3><p class="hint"><b>${esc(r.name)}</b> · ${esc(r.phone)}${r.login_email || r.email ? '<br>লগইন ইমেল: <b>' + esc(r.login_email || r.email) + '</b>' : ''}</p>
+        <form data-form="rider-reset" data-id="${esc(id)}">
+          <label>নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)<input id="rr-pass" required minlength="6" maxlength="72" placeholder="নতুন পাসওয়ার্ড লিখুন"></label>
+          <button class="btn big">পাসওয়ার্ড রিসেট করুন</button>
+        </form>`);
+    },
+        'cust-reset-ask': ph => modal(`<h3>পাসওয়ার্ড রিসেট / আনলক</h3><p class="hint">মোবাইল: <b>${esc(ph)}</b> (নিরাপত্তার জন্য পুরোনো পাসওয়ার্ড এনক্রিপ্টেড থাকে, তাই নতুন পাসওয়ার্ড সেট করুন)</p><form data-form="cust-reset" data-id="${esc(ph)}"><label>নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)<input id="ar-pass" required minlength="8" maxlength="72" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"></label><button class="btn big">রিসেট ও আনলক করুন</button></form>`),
     'demo-admin': async () => { await api.login('admin'); await refresh(); },
     'demo-rider': async id => { await api.login('rider', id); S.seen = null; await refresh(); },
     logout: async () => {
@@ -916,6 +925,7 @@
       p_rides: Math.round(Number(val('tg-rides'))), p_bonus: Math.round(Number(val('tg-bonus'))), p_active: $('#tg-active').checked
     }, 'টার্গেট সেভ হয়েছে!'),
     'cust-reset': form => act('admin', 'admin_reset_customer_pass', { p_phone: form.dataset.id, p_new: val('ar-pass') }, 'পাসওয়ার্ড রিসেট ও আনলক হয়েছে'),
+    'rider-reset': form => act('admin', 'admin_reset_rider_pass', { p_rider: form.dataset.id, p_new: val('rr-pass') }, 'রাইডারের পাসওয়ার্ড রিসেট হয়েছে!'),
     fare: form => act('admin', 'admin_edit', { p_id: form.dataset.id, p_km: Number(val('e-km')), p_fare: Math.round(Number(val('e-fare'))) }, 'সেভ হলো'),
     riderfare: form => act('rider', 'rider_fare_request', { p_id: form.dataset.id, p_fare: Math.round(Number(val('rf-new'))) }, 'ভাড়া বাড়ানোর অনুরোধ পাঠানো হয়েছে!'),
     refset: () => act('admin', 'admin_save_ref_settings', { p_enabled: $('#rf-on').checked, p_discount: Math.round(Number(val('rf-amt'))), p_min_fare: Math.round(Number(val('rf-minf'))), p_min_km: Number(val('rf-mink')) }, 'রেফার ও ডিসকাউন্ট শর্তাবলি সেভ হয়েছে!'),

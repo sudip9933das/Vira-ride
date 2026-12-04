@@ -398,6 +398,11 @@
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
       },
+      admin_reset_rider_pass(s, a) {
+        const pw = String(a.p_new || '');
+        if (pw.length < 6 || pw.length > 72) fail('weak_pass');
+        return s.riders.some(x => x.id === a.p_rider);
+      },
       admin_reset_customer_pass(s, a) {
         const pw = String(a.p_new || '');
         if (pw.length < 8 || pw.length > 72 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) fail('weak_pass');
