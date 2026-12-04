@@ -11,6 +11,8 @@
   const blank = () => ({ later: false, at: '', note: '', ref: '', pay: 'cash', more: false });
   const T = S.trip = { pickup: null, drop: null, quote: null, field: 'drop', authTab: 'login', form: Object.assign({ name: '', phone: '', edit: false }, blank()),
     results: null, query: '', searching: false, pin: null, gpsTried: false, me: null, track: null, list: false, phone: false };
+  S.nearRiders = S.nearRiders || [];
+  S.topPlaces = S.topPlaces || [];
   const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
   const pwField = (id, label, attrs) => `<label>${label}<div class="pwbox"><input id="${id}" data-keep type="password" ${attrs}><button type="button" class="pweye" data-act="toggle-pw" data-id="${id}" aria-label="পাসওয়ার্ড দেখুন">👁️</button></div></label>`;
   function pwScore(pw) {
@@ -41,9 +43,18 @@
   const pt = (type, p) => ({ id: type, type, lat: p.lat, lng: p.lng });
   const key = (a, b) => [a.lat, a.lng, b.lat, b.lng].map(n => n.toFixed(5)).join(',');
 
+  function recordPlaceHit(name) {
+    const n = String(name || '').trim();
+    if (n.length < 2) return;
+    const h = read('vira_place_hits', {});
+    h[n] = (Number(h[n]) || 0) + 1;
+    ls.set('vira_place_hits', JSON.stringify(h));
+    if (!V.DEMO) api.rpc('customer', 'hit_place', { p_name: n }).catch(() => {});
+  }
   function remember(p) {
     const list = read('vira_recent', []).filter(x => V.straightKm(x, p) > .05);
     ls.set('vira_recent', JSON.stringify([{ name: p.name, sub: p.sub || '', lat: p.lat, lng: p.lng }].concat(list).slice(0, 5)));
+    recordPlaceHit(p.name);
   }
   function setPlace(field, p) {
     T[field] = p; T.quote = null; T.query = ''; T.results = null;
@@ -58,13 +69,13 @@
       setPlace(field, p); return true;
     } catch (e) { if (!quiet) toast(msg(e)); return false; }
   }
-  let fromSearch = false; // ভাড়ার স্ক্রিনের আগে সার্চ স্ক্রিন আছে কিনা
+  let fromSearch = false;
   const toQuote = () => { const viaPin = route() === 'pin'; fromSearch = true; go('quote', viaPin); };
   function next() {
     if (T.pickup && T.drop) return toQuote();
     T.field = T.pickup ? 'drop' : 'pickup';
     if (route() === 'search') { render(); const e = $('#q-' + T.field); if (e) e.focus(); }
-    else window.history.back(); // পিন স্ক্রিন থেকে সার্চে ফেরা
+    else window.history.back();
   }
   function resetTrip() { T.pickup = T.drop = T.quote = null; T.gpsTried = false; Object.assign(T.form, blank()); }
   V.startPhone = () => { resetTrip(); T.phone = true; Object.assign(T.form, { name: '', phone: '', edit: false }); T.field = 'pickup'; go('search'); };
@@ -82,10 +93,20 @@
     if (T.quote === q && route() === 'quote') render();
   }
 
-  /* ---------- হোম ---------- */
+  /* ---------- হোম (টপ ৫ মোস্ট-সার্চড পপুলার প্লেস + লাইভ রাইডার ম্যাপ) ---------- */
   const top = () => `<div class="float-top"><button class="fab" data-act="menu" aria-label="মেনু">${icon('menu')}</button><img class="brand" src="logo.jpg" alt="VIRA Ride"><a class="fab" href="${tel(S.settings.phone)}" aria-label="কল করুন">${icon('phone')}</a></div>`;
   const placeRow = (p, i, kind, act) => `<button type="button" class="place" data-act="${act}" data-id="${kind}:${i}"><span class="pic">${icon(kind === 'recent' ? 'clock' : 'pin')}</span><span><b>${esc(p.name || p.n)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span>${T.pickup ? `<em>${kmText(V.straightKm(T.pickup, p))}</em>` : ''}</button>`;
   const saved = () => (S.settings.places || []).map(p => ({ name: p.n, lat: p.lat, lng: p.lng, sub: '' }));
+  function topFivePlaces() {
+    const all = saved();
+    const localHits = read('vira_place_hits', {});
+    const globalHits = {};
+    (S.topPlaces || []).forEach(x => { if (x && x.n) globalHits[x.n.toLowerCase()] = Number(x.h) || 0; });
+    return all.map((p, idx) => {
+      const score = (globalHits[p.name.toLowerCase()] || 0) * 2 + (Number(localHits[p.name]) || 0);
+      return { p, idx, score };
+    }).sort((a, b) => b.score - a.score || a.idx - b.idx).slice(0, 5);
+  }
   const activeRide = () => S.rides.find(b => OPEN.includes(b.status));
   const savedHomeWork = () => read('vira_hw', {});
   const setHomeWork = (k, p) => { const d = savedHomeWork(); if (p) d[k] = { name: p.name, sub: p.sub || '', lat: p.lat, lng: p.lng }; else delete d[k]; ls.set('vira_hw', JSON.stringify(d)); };
@@ -111,19 +132,25 @@
     if (needCustAuth()) return viewCustomerAuth();
     V.endPhone();
     const p = T.pickup, a = activeRide();
-    const quick = saved().slice(0, 6);
-    const recent = read('vira_recent', []).map((p, i) => ({ p, i })).filter(x => !quick.some(s => V.straightKm(s, x.p) < .05)).slice(0, 3);
-    const markers = []; if (p) markers.push(pt('pickup', p)); else if (T.me) markers.push(pt('me', T.me));
+    const top5 = topFivePlaces();
+    const recent = read('vira_recent', []).map((rp, i) => ({ p: rp, i })).filter(x => !top5.some(s => V.straightKm(s.p, x.p) < .05)).slice(0, 2);
+    const markers = [];
+    if (T.me) markers.push(pt('me', T.me));
+    if (p && (!T.me || V.straightKm(p, T.me) > .05)) markers.push(pt('pickup', p));
+    (S.nearRiders || []).slice(0, 12).forEach((r, i) => {
+      if (r && r.lat != null && r.lng != null) markers.push({ id: 'nr' + i, type: 'rider', lat: r.lat, lng: r.lng });
+    });
     const u = cust(), fname = u ? u.name.trim().split(/\s+/)[0] : '', hw = savedHomeWork();
     const refOn = S.settings.ref_enabled !== false, refAmt = S.settings.ref_discount ?? 10;
     const shareUrl = 'https://viraride.vercel.app/';
     const refText = `🏍️ VIRA Ride ব্যবহার করুন! বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড। আমার রেফার নম্বর ${u ? u.phone : ''} ব্যবহার করলে পরের রাইডে ₹${refAmt} ছাড়!
 অ্যাপ ডাউনলোড লিংক: ${shareUrl}`;
+    const nearCnt = (S.nearRiders || []).length;
     return {
-      map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 16 : 14 },
+      map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 15 : 14 },
       html: `${top()}<section class="sheet"><button class="locate" data-act="locate" aria-label="আমার অবস্থান">${icon('target')}</button>
         ${V.ads ? V.ads.tickerHtml() : ''}
-        <div class="greet"><div><b>${greetingText()}${fname ? ', ' + esc(fname) : ''}!</b><small>আপনার পরবর্তী যাত্রা কোথায়?</small></div><span class="livepill"><i></i>রাইডার প্রস্তুত</span></div>
+        <div class="greet"><div><b>${greetingText()}${fname ? ', ' + esc(fname) : ''}!</b><small>আপনার পরবর্তী যাত্রা কোথায়?</small></div><span class="livepill"><i></i>${nearCnt ? nearCnt + ' ' : ''}রাইডার প্রস্তুত</span></div>
         ${a ? `<a class="live" href="#rides"><i></i><span><b>${headline(a)[0]}</b><small>${esc(a.drop_loc)}</small></span>দেখুন ›</a>` : ''}
         <button class="where shine" data-act="where">${icon('search')}<span id="wherelbl">${SEARCH_HINTS[hintIdx]}</span></button>
         <button class="pickrow" data-act="edit" data-id="pickup"><i></i><span><small>পিকআপ</small><b>${p ? esc(p.name) : T.gpsTried === 'busy' ? 'অবস্থান খোঁজা হচ্ছে…' : 'পিকআপ বেছে নিন'}</b></span><em>বদলান</em></button>
@@ -137,7 +164,7 @@
           <button type="button" class="hwbtn" data-act="hw" data-id="home"><span>🏠</span><div><b>বাড়ি</b><small>${hw.home ? esc(hw.home.name) : 'সেট করুন'}</small></div></button>
           <button type="button" class="hwbtn" data-act="hw" data-id="work"><span>💼</span><div><b>অফিস</b><small>${hw.work ? esc(hw.work.name) : 'সেট করুন'}</small></div></button>
         </div>
-        ${quick.length ? `<div class="chips">${quick.map((x, i) => `<button data-act="quick" data-id="saved:${i}">${icon('pin')}${esc(x.name)}</button>`).join('')}</div>` : ''}
+        ${top5.length ? `<div class="chips">${top5.map(x => `<button data-act="quick" data-id="saved:${x.idx}">${icon('pin')}${esc(x.p.name)}</button>`).join('')}</div>` : ''}
         ${recent.map(x => placeRow(x.p, x.i, 'recent', 'quick')).join('')}
         ${V.ads ? V.ads.bannersHtml() : ''}
         <div class="carousel">
@@ -150,8 +177,18 @@
       </section>`
     };
   };
+  async function loadHomeLive() {
+    if (V.DEMO) return;
+    const [nr, tp] = await Promise.all([
+      api.rpc('customer', 'nearby_riders').catch(() => null),
+      api.rpc('customer', 'top_places').catch(() => null)
+    ]);
+    if (Array.isArray(nr)) S.nearRiders = nr;
+    if (Array.isArray(tp)) S.topPlaces = tp;
+  }
   V.enter.book = () => {
     if (needCustAuth()) return;
+    loadHomeLive().then(() => { if (route() === 'book') render(); });
     if (V.ads) V.ads.load('customer').then(() => { if (route() === 'book') { render(); setTimeout(() => V.ads.showPopup(), 600); } });
     V.endPhone();
     if (!T.pickup && !T.gpsTried) {
@@ -160,10 +197,12 @@
     }
   };
 
-  /* ---------- সার্চ ---------- */
+  /* ---------- সার্চ (সব পপুলার প্লেস সার্চে থাকবে, খালি থাকলে টপ ৫ দেখাবে) ---------- */
   function resultsHtml() {
     const q = T.query.trim().toLowerCase();
-    const own = saved().map((p, i) => ({ p, i })).filter(x => !q || x.p.name.toLowerCase().includes(q));
+    const own = q
+      ? saved().map((p, i) => ({ p, i })).filter(x => x.p.name.toLowerCase().includes(q))
+      : topFivePlaces().map(x => ({ p: x.p, i: x.idx }));
     const recent = q ? [] : read('vira_recent', []);
     return `<button class="place" data-act="gps"><span class="pic y">${icon('target')}</span><span><b>বর্তমান অবস্থান</b></span></button>
       <button class="place" data-act="onmap"><span class="pic y">${icon('map')}</span><span><b>ম্যাপে বেছে নিন</b><small>পিন সরিয়ে ঠিক জায়গা দিন</small></span></button>
@@ -338,7 +377,7 @@
     S.rides = freshRides;
     if (mine.length && !S.rides.length) ls.set(RIDES_KEY, '[]');
   } };
-  V.polls.book = { ms: 15000, run: async () => { if (myRides().length) await V.polls.rides.run(); } };
+  V.polls.book = { ms: 15000, run: async () => { await loadHomeLive(); if (myRides().length) await V.polls.rides.run(); } };
 
   function riderBox(b) {
     const r = b.rider; if (!r) return '';
@@ -475,6 +514,7 @@
     },
     quick: id => {
       const [kind, i] = id.split(':'); const p = (kind === 'saved' ? saved() : read('vira_recent', []))[i];
+      if (!p) return;
       setPlace('drop', p); if (T.pickup) { fromSearch = false; go('quote'); } else { T.field = 'pickup'; go('search'); }
     },
     choose: id => { const [kind, i] = id.split(':'); const p = (kind === 'saved' ? saved() : kind === 'recent' ? read('vira_recent', []) : T.results)[i]; if (p) { setPlace(T.field, p); next(); } },
@@ -504,7 +544,7 @@
 
   document.addEventListener('input', e => {
     const f = e.target.dataset.f, q = e.target.dataset.q;
-    if (f) { T.form[f] = e.target.value; if (f === 'name' || f === 'phone') T.form.edit = true; } // লিখতে লিখতে ঘর যেন লুকিয়ে না যায়
+    if (f) { T.form[f] = e.target.value; if (f === 'name' || f === 'phone') T.form.edit = true; }
     if (q) { T.field = q; typed(e.target.value); }
     if (e.target.id === 'c-pass') {
       const m = $('#pw-meter'); if (m) {
@@ -528,10 +568,10 @@
       const rem = Math.max(0, 120 - Math.floor((Date.now() - new Date(el.dataset.ctimer)) / 1000));
       el.classList.toggle('red', rem <= 15);
       const b = el.querySelector('b'); if (b) b.textContent = String(Math.floor(rem / 60)).padStart(2, '0') + ':' + String(rem % 60).padStart(2, '0');
-    
+    });
+    const list = S.rides
 
-});
-    const list = S.rides || [];
+ || [];
     for (const r of list) {
       if (!['new', 'forwarded'].includes(r.status) || r.scheduled_at) continue;
       const age = Math.floor((Date.now() - new Date(r.created_at)) / 1000);
