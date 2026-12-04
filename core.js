@@ -46,20 +46,19 @@
   const msg = e => { const m = (e && e.message) || String(e); return ERR[m] || (/fetch|network/i.test(m) ? ERR.network : m); };
   const STATUS = { new: 'নতুন', forwarded: 'রাইডার খোঁজা হচ্ছে', accepted: 'রাইডার আসছেন', started: 'রাইড চলছে', completed: 'শেষ', cancelled: 'বাতিল' };
 
-  /* ---------- থিম (OLED ডার্ক ডিফল্ট + লাইট টগল) ---------- */
+  /* ---------- থিম (লাইট / ডার্ক) ---------- */
   function applyTheme(t) {
-    const light = t === 'light';
-    document.body.classList.toggle('light', light);
-    document.body.classList.toggle('dark', !light);
-    try { localStorage.setItem('vira_theme', light ? 'light' : 'dark'); } catch (e) {}
+    const dark = t === 'dark';
+    document.body.classList.toggle('dark', dark);
+    try { localStorage.setItem('vira_theme', dark ? 'dark' : 'light'); } catch (e) {}
   }
-  try { applyTheme(localStorage.getItem('vira_theme') === 'light' ? 'light' : 'dark'); } catch (e) {}
-  const getTheme = () => document.body.classList.contains('light') ? 'light' : 'dark';
+  try { if (localStorage.getItem('vira_theme') === 'dark') document.body.classList.add('dark'); } catch (e) {}
+  const getTheme = () => document.body.classList.contains('dark') ? 'dark' : 'light';
   /* ---------- কনফেত্তি অ্যানিমেশন ---------- */
   function confetti() {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches) return;
     const box = document.createElement('div'); box.className = 'cfbox';
-    const cols = ['#A3E635', '#22D3EE', '#FFFFFF', '#10B981', '#F59E0B'];
+    const cols = ['#FFD400', '#119c4d', '#ffffff', '#2563eb', '#f59e0b'];
     for (let i = 0; i < 34; i++) {
       const p = document.createElement('i');
       p.style.cssText = `left:${Math.random()*100}%;background:${cols[i%cols.length]};animation-delay:${(Math.random()*0.35).toFixed(2)}s;animation-duration:${(1.1+Math.random()*0.7).toFixed(2)}s;transform:rotate(${Math.random()*360}deg)`;
@@ -212,7 +211,7 @@
         <label class="check" style="margin-top:8px"><input type="checkbox" id="wk-on" ${wk ? 'checked' : ''} data-act="toggle-wake"> অ্যাপ খোলা থাকলে স্ক্রিন চালু রাখুন (Wake Lock)</label>
       </div>
       <div style="display:grid;gap:6px;margin:10px 0">${TUNES.map(([id, name]) =>
-        `<div class="placeline" style="padding:8px 10px;border:1.5px solid ${cur === id ? 'var(--y)' : 'var(--line)'};border-radius:12px;background:${cur === id ? 'rgba(163,230,53,.14)' : 'transparent'}"><button type="button" style="flex:1;text-align:left;font-weight:700;color:var(--ink)" data-act="pick-tune" data-id="${id}">${cur === id ? '✓ ' : ''}${name}</button><button type="button" class="pill" data-act="test-tune" data-id="${id}">▶ শুনুন</button></div>`).join('')}</div>
+        `<div class="placeline" style="padding:8px 10px;border:1.5px solid ${cur === id ? 'var(--ink)' : 'var(--line)'};border-radius:12px;background:${cur === id ? '#fff8d6' : 'transparent'}"><button type="button" style="flex:1;text-align:left;font-weight:700;color:var(--ink)" data-act="pick-tune" data-id="${id}">${cur === id ? '✓ ' : ''}${name}</button><button type="button" class="pill" data-act="test-tune" data-id="${id}">▶ শুনুন</button></div>`).join('')}</div>
       <button class="btn big" data-act="push-enable">${pushOk ? '✓ ব্যাকগ্রাউন্ড Push চালু আছে (রিফ্রেশ)' : '📲 স্ক্রিন অফ থাকলেও অ্যালার্ট চালু করুন'}</button>
       <button class="btn ghost big" data-act="close">বন্ধ করুন</button>`);
   }
@@ -313,34 +312,42 @@
   function adMedia(c) {
     const u = safeUrl(c.media_url); if (!u) return '';
     const allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write';
+    // 1. Direct video files (MP4, WebM, OGG, MOV) -> True native autoplay (muted for mobile policy + controls)
     if (/\.(mp4|webm|ogg|m4v|mov)(\?|$)/i.test(u)) {
       return `<video class="advideo" src="${esc(u)}" autoplay muted loop playsinline controls preload="auto"></video>`;
     }
+    // 2. YouTube (Watch, Shorts, youtu.be, Embed) -> Autoplay muted
     const yt = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/))([A-Za-z0-9_-]{11})/);
     if (yt) {
       const tall = /youtube\.com\/shorts\//i.test(u) ? ' tall' : '';
       return `<div class="advideo${tall}"><iframe src="https://www.youtube.com/embed/${yt[1]}?autoplay=1&mute=1&playsinline=1&rel=0&loop=1&playlist=${yt[1]}" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
     }
+    // 3. Instagram (Reels, Posts, TV) -> Official Instagram embed
     const ig = u.match(/instagram\.com\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
     if (ig) {
       const kind = ig[1].toLowerCase() === 'reels' ? 'reel' : ig[1].toLowerCase();
       return `<div class="advideo tall"><iframe src="https://www.instagram.com/${kind}/${ig[2]}/embed/" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
     }
+    // 4. Facebook (Videos, Reels, Watch, fb.watch) -> Official Facebook Video Plugin with autoplay
     if (/(?:facebook\.com|fb\.watch)\//i.test(u)) {
       const tall = /\/reel\//i.test(u) ? ' tall' : '';
       return `<div class="advideo${tall}"><iframe src="https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(u)}&show_text=false&autoplay=true&mute=1" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
     }
+    // 5. Vimeo -> Autoplay muted
     const vm = u.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
     if (vm) {
       return `<div class="advideo"><iframe src="https://player.vimeo.com/video/${vm[1]}?autoplay=1&muted=1&loop=1" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
     }
+    // 6. Google Drive video preview
     const gd = u.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/i);
     if (gd) {
       return `<div class="advideo"><iframe src="https://drive.google.com/file/d/${gd[1]}/preview" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
     }
+    // 7. Standard images
     if (/\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(u) || c.kind !== 'video') {
       return `<img class="adimg" src="${esc(u)}" alt="${esc(c.title)}">`;
     }
+    // 8. Any other website/embed video URL
     return `<div class="advideo"><iframe src="${esc(u)}" allow="${allow}" allowfullscreen loading="lazy" title="${esc(c.title)}"></iframe></div>`;
   }
   function adCta(c) {
