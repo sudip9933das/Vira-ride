@@ -116,9 +116,9 @@
     const markers = []; if (p) markers.push(pt('pickup', p)); else if (T.me) markers.push(pt('me', T.me));
     const u = cust(), fname = u ? u.name.trim().split(/\s+/)[0] : '', hw = savedHomeWork();
     const refOn = S.settings.ref_enabled !== false, refAmt = S.settings.ref_discount ?? 10;
-    const shareUrl = location.origin + location.pathname;
+    const shareUrl = 'https://viraride.vercel.app/';
     const refText = `🏍️ VIRA Ride ব্যবহার করুন! বেলদা ও আশেপাশে দ্রুত ও নিরাপদ বাইক রাইড। আমার রেফার নম্বর ${u ? u.phone : ''} ব্যবহার করলে পরের রাইডে ₹${refAmt} ছাড়!
-অ্যাপ লিংক: ${shareUrl}`;
+অ্যাপ ডাউনলোড লিংক: ${shareUrl}`;
     return {
       map: { markers, fit: p ? [[p.lat, p.lng]] : [], fitKey: 'home:' + (p ? p.lat.toFixed(5) + p.lng.toFixed(5) : S.settings.center_lat), zoom: p ? 16 : 14 },
       html: `${top()}<section class="sheet"><button class="locate" data-act="locate" aria-label="আমার অবস্থান">${icon('target')}</button>
@@ -527,10 +527,10 @@
     document.querySelectorAll('[data-ctimer]').forEach(el => {
       const rem = Math.max(0, 120 - Math.floor((Date.now() - new Date(el.dataset.ctimer)) / 1000));
       el.classList.toggle('red', rem <= 15);
-      const b = el.querySelector('b'); if (b) b.textContent = String(Math.floor(rem / 60)).padStart(2, '0') + ':' + String(rem % 60).padStart
+      const b = el.querySelector('b'); if (b) b.textContent = String(Math.floor(rem / 60)).padStart(2, '0') + ':' + String(rem % 60).padStart(2, '0');
+    
 
-(2, '0');
-    });
+});
     const list = S.rides || [];
     for (const r of list) {
       if (!['new', 'forwarded'].includes(r.status) || r.scheduled_at) continue;
