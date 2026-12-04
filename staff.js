@@ -58,7 +58,7 @@
       ${trip(b)}${meta(b)}
       ${has(b, 'pickup') && has(b, 'drop') ? `<div class="links"><a ${ext} href="${mapPoint(b.pickup_lat, b.pickup_lng)}">${icon('pin')} পিকআপ ম্যাপ</a><a ${ext} href="https://www.google.com/maps/dir/?api=1&origin=${Number(b.pickup_lat)},${Number(b.pickup_lng)}&destination=${Number(b.drop_lat)},${Number(b.drop_lng)}">${icon('map')} পুরো রাস্তা</a></div>` : ''}
       ${b.scheduled_at ? `<p class="note warn">${icon('clock')} সময়: ${when(b.scheduled_at)}</p>` : ''}
-      ${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.ref_phone ? `<p class="note">রেফার: ${esc(b.ref_phone)} (যাচাই করে "ভাড়া" থেকে ছাড় দিন)</p>` : ''}
+      ${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.promo_code ? `<p class="note">🎟️ প্রোমো: <b>${esc(b.promo_code)}</b> (−${money(b.discount_amount || 0)})</p>` : ''}${b.ref_phone ? `<p class="note">🎁 রেফার: ${esc(b.ref_phone)}${b.discount_amount && !b.promo_code ? ' (অটো ছাড় −' + money(b.discount_amount) + ')' : ''}</p>` : ''}${b.night_charge > 0 ? `<p class="note">🌙 নাইট চার্জ: +${money(b.night_charge)}</p>` : ''}${b.wait_charge > 0 ? `<p class="note">⏱️ ওয়েটিং চার্জ: +${money(b.wait_charge)}</p>` : ''}
       ${b.rider_id ? `<p class="note">রাইডার: <b>${esc(riderName(b.rider_id))}</b>${b.arrived_at && b.status === 'accepted' ? ' · পিকআপে পৌঁছেছেন' : ''}${b.rating ? ' · ' + '★'.repeat(b.rating) : ''}</p>` : ''}
       ${b.skips && waiting ? `<p class="note warn">${esc(b.skips)} জন রাইডার নেননি</p>` : ''}
       ${open && b.status !== 'started' ? `<p class="note">OTP: <b>${esc(b.otp)}</b> (ফোন বুকিং হলে কাস্টমারকে জানান)</p>` : ''}
@@ -221,8 +221,10 @@
           const st = locked ? ['লক আছে', 'cancelled'] : c.registered ? ['রেজিস্টার্ড', 'completed'] : ['ফোন বুকিং', 'off'];
           const ph = esc(c.phone);
           const details = [c.email ? '✉️ ' + esc(c.email) : '', c.dob ? '🎂 ' + esc(c.dob) : '', c.emergency_contact ? '🆘 ' + esc(c.emergency_contact) : '', c.address ? '📍 ' + esc(c.address) : ''].filter(Boolean).join(' · ');
-          return `<article class="card"><div class="person">${ava(c.name, c.photo_url)}<div><b>${esc(c.name)}</b><span>${ph}</span></div>${chip(st[1], st[0])}</div>
+          const rotp = (S.admin.reset_otps || []).find(o => o.phone === c.phone);
+          return `<article class="card${rotp ? ' b-new' : ''}"><div class="person">${ava(c.name, c.photo_url)}<div><b>${esc(c.name)}</b><span>${ph}</span></div>${chip(st[1], st[0])}</div>
             ${details ? `<p class="note" style="margin:4px 0 6px">${details}</p>` : ''}
+            ${rotp ? `<div class="reqbox" style="margin:6px 0"><b>🔑 পাসওয়ার্ড রিসেট OTP: ${esc(rotp.otp)}</b> <a class="pill solid" style="margin-left:6px" ${ext} href="${wa(c.phone, `VIRA Ride পাসওয়ার্ড রিসেট OTP: ${rotp.otp} (১০ মিনিট বৈধ)। কাউকে শেয়ার করবেন না।`)}">📲 WhatsApp-এ পাঠান</a></div>` : ''}
             <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b></div>
             <div class="acts"><a href="${tel(c.phone)}">কল</a><button data-act="user-detail" data-id="customer:${ph}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="customer:${ph}">⬇ ডাউনলোড</button>${c.registered ? `<button data-act="cust-reset-ask" data-id="${ph}">🔑 পাসওয়ার্ড</button>` : ''}</div></article>`;
         }).join('') : '<div class="empty"><p>কোনো কাস্টমার পাওয়া যায়নি।</p></div>'}`);
@@ -272,11 +274,36 @@
       <label class="check"><input type="checkbox" id="tg-active" ${x.active ? 'checked' : ''}> এখনই পাবলিশ করুন (রাইডার অ্যাপে দেখাবে)</label>
       <button class="btn big">${x.id ? 'আপডেট করুন' : 'পাবলিশ করুন'}</button></form>`);
   }
+  function promoFormModal(pr) {
+    const x = pr || { id: '', code: '', discount_type: 'flat', discount_val: 10, max_discount: 50, min_fare: 20, max_uses: 100, active: true, expires_at: '' };
+    const dt = v => v ? new Date(new Date(v) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    modal(`<h3>${x.id ? 'প্রোমো কোড এডিট করুন' : 'নতুন প্রোমো কোড তৈরি করুন'}</h3><form data-form="promo" data-id="${esc(x.id)}">
+      <label>প্রোমো কোড (ইংরেজি অক্ষর/সংখ্যা)<input id="pm-code" required minlength="3" maxlength="24" value="${esc(x.code)}" placeholder="যেমন: VIRA10 বা PUJA20" style="text-transform:uppercase"></label>
+      <div class="grid"><label>ছাড়ের ধরন<select id="pm-type"><option value="flat" ${x.discount_type === 'flat' ? 'selected' : ''}>ফিক্সড ₹</option><option value="percent" ${x.discount_type === 'percent' ? 'selected' : ''}>শতাংশ (%)</option></select></label>
+      <label>ছাড়ের মান (₹ বা %)<input id="pm-val" type="number" min="1" step="1" required value="${esc(x.discount_val)}"></label></div>
+      <div class="grid"><label>সর্বোচ্চ ছাড় (₹)<input id="pm-maxd" type="number" min="1" step="1" required value="${esc(x.max_discount)}"></label>
+      <label>সর্বনিম্ন ভাড়া (₹)<input id="pm-minf" type="number" min="0" step="1" required value="${esc(x.min_fare)}"></label></div>
+      <div class="grid"><label>সর্বোচ্চ ব্যবহার (0 = আনলিমিটেড)<input id="pm-uses" type="number" min="0" step="1" required value="${esc(x.max_uses)}"></label>
+      <label>মেয়াদ শেষ (ঐচ্ছিক)<input id="pm-exp" type="datetime-local" value="${dt(x.expires_at)}"></label></div>
+      <label class="check"><input type="checkbox" id="pm-active" ${x.active ? 'checked' : ''}> এখনই চালু করুন</label>
+      <button class="btn big">${x.id ? 'আপডেট করুন' : 'প্রোমো সেভ করুন'}</button></form>`);
+  }
   function adminReport() {
-    const adsMode = S.repTab === 'ads', tgMode = S.repTab === 'targets', supMode = S.repTab === 'support';
-    const C = S.admin.campaigns || [], TG = S.admin.targets || [], TK = S.admin.tickets || [];
+    const adsMode = S.repTab === 'ads', tgMode = S.repTab === 'targets', pmMode = S.repTab === 'promos', supMode = S.repTab === 'support';
+    const C = S.admin.campaigns || [], TG = S.admin.targets || [], PM = S.admin.promos || [], TK = S.admin.tickets || [];
     const openTk = TK.filter(t => t.status !== 'resolved').length;
-    const tabs = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="reptab" data-id="report" class="${!adsMode && !tgMode && !supMode ? 'on' : ''}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড</button><button type="button" data-act="reptab" data-id="targets" class="${tgMode ? 'on' : ''}">🎯 টার্গেট</button><button type="button" data-act="reptab" data-id="support" class="${supMode ? 'on' : ''}">🎧 সাপোর্ট${openTk ? ' (' + openTk + ')' : ''}</button></div>`;
+    const tabs = `<div class="filters" style="padding-top:12px"><button type="button" data-act="reptab" data-id="report" class="${!adsMode && !tgMode && !pmMode && !supMode ? 'on' : ''}">রিপোর্ট</button><button type="button" data-act="reptab" data-id="ads" class="${adsMode ? 'on' : ''}">📢 অ্যাড</button><button type="button" data-act="reptab" data-id="targets" class="${tgMode ? 'on' : ''}">🎯 টার্গেট</button><button type="button" data-act="reptab" data-id="promos" class="${pmMode ? 'on' : ''}">🎟️ প্রোমো</button><button type="button" data-act="reptab" data-id="support" class="${supMode ? 'on' : ''}">🎧 সাপোর্ট${openTk ? ' (' + openTk + ')' : ''}</button></div>`;
+    if (pmMode) {
+      return page('প্রোমো কোড', `${tabs}
+        <button class="btn big pad" data-act="pm-new">＋ নতুন প্রোমো কোড তৈরি করুন</button>
+        ${PM.length ? PM.map(x => {
+          const id = esc(x.id);
+          const lbl = x.discount_type === 'percent' ? `${x.discount_val}% (সর্বোচ্চ ${money(x.max_discount)})` : money(x.discount_val) + ' ফ্ল্যাট';
+          return `<article class="card ${x.active ? 'b-new' : ''}"><div class="head"><span><b>🎟️ ${esc(x.code)}</b><small>${lbl} · ন্যূনতম ভাড়া ${money(x.min_fare)}</small></span>${chip(x.active ? 'completed' : 'off', x.active ? 'চালু' : 'বন্ধ')}</div>
+            <div class="meta"><span>ব্যবহৃত: ${x.used_count || 0}${x.max_uses ? '/' + x.max_uses : ''}</span>${x.expires_at ? `<span>মেয়াদ: ${when(x.expires_at)}</span>` : '<span>মেয়াদ: চলমান</span>'}</div>
+            <div class="acts"><button class="${x.active ? '' : 'yes'}" data-act="pm-toggle" data-id="${id}" data-n="${x.active ? '0' : '1'}">${x.active ? 'বন্ধ করুন' : 'চালু করুন'}</button><button data-act="pm-edit" data-id="${id}">এডিট</button><button class="red" data-act="pm-del-ask" data-id="${id}">মুছুন</button></div></article>`;
+        }).join('') : '<div class="empty"><p>কোনো প্রোমো কোড নেই। নতুন কোড তৈরি করুন।</p></div>'}`);
+    }
     if (supMode) {
       const TK_ST = { open: ['খোলা', 'new'], in_progress: ['দেখা হচ্ছে', 'forwarded'], resolved: ['সমাধান হয়েছে', 'completed'] };
       return page('সাপোর্ট ইনবক্স', `${tabs}
@@ -335,6 +362,22 @@
         <label class="check"><input type="checkbox" id="rf-on" data-keep ${s.ref_enabled !== false ? 'checked' : ''}> কাস্টমার অ্যাপে রেফারেল অফার চালু রাখুন</label>
         <label>রেফার ছাড়ের পরিমাণ (₹)<input id="rf-amt" data-keep type="number" min="0" max="500" step="1" value="${esc(s.ref_discount ?? 10)}" required></label>
         <button class="btn big">রেফার সেটিং সেভ করুন</button></form>
+      <h2>🌙 নাইট চার্জ, ওয়েটিং ও স্মার্ট ডিসপ্যাচ</h2><form class="card" data-form="pricingrules">
+        <label class="check"><input type="checkbox" id="pr-non" data-keep ${s.night_enabled ? 'checked' : ''}> নাইট চার্জ চালু করুন (IST সময় অনুযায়ী)</label>
+        <div class="grid">
+          <label>নাইট শুরু (ঘণ্টা, 0–23)<input id="pr-nst" data-keep type="number" min="0" max="23" value="${esc(s.night_start ?? 22)}" required></label>
+          <label>নাইট শেষ (ঘণ্টা, 0–23)<input id="pr-nen" data-keep type="number" min="0" max="23" value="${esc(s.night_end ?? 5)}" required></label>
+        </div>
+        <div class="grid">
+          <label>নাইট চার্জ ধরন<select id="pr-nt"><option value="percent" ${(s.night_type || 'percent') === 'percent' ? 'selected' : ''}>শতাংশ (%)</option><option value="flat" ${s.night_type === 'flat' ? 'selected' : ''}>ফিক্সড (₹)</option></select></label>
+          <label>নাইট চার্জ মান (% বা ₹)<input id="pr-nv" data-keep type="number" min="0" max="500" value="${esc(s.night_val ?? 20)}" required></label>
+        </div>
+        <div class="grid">
+          <label>ফ্রি ওয়েটিং (মিনিট)<input id="pr-fw" data-keep type="number" min="0" max="60" value="${esc(s.free_wait_mins ?? 5)}" required></label>
+          <label>অতিরিক্ত ওয়েটিং (₹/মিনিট)<input id="pr-wpm" data-keep type="number" min="0" max="100" value="${esc(s.wait_per_min ?? 2)}" required></label>
+        </div>
+        <label>স্মার্ট ডিসপ্যাচ রেডিয়াস (km — কাছের রাইডারকে প্রথম ২০ সেকেন্ড অগ্রাধিকার)<input id="pr-dkm" data-keep type="number" step="0.5" min="0.5" max="50" value="${esc(s.dispatch_radius_km ?? 5)}" required></label>
+        <button class="btn big">নাইট ও ডিসপ্যাচ সেটিং সেভ করুন</button></form>
       <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button class="editbtn" data-act="place-edit" data-id="${i}">এডিট</button><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
         <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button></div>
       <p class="note pad">${V.geo.trial ? '⚠️ ম্যাপ এখন পরীক্ষামূলক ফ্রি সার্ভারে চলছে। ব্যবসা শুরুর আগে config.js-এ Geoapify key বসান।' : '✓ ম্যাপ Geoapify key দিয়ে চলছে।'}</p>
@@ -445,7 +488,7 @@
     return `<article class="card active"><div class="head"><b>${esc(b.code)}</b>${chip(b.status, on ? 'রাইড চলছে' : b.arrived_at ? 'কাস্টমারের OTP নিন' : 'পিকআপে যান')}</div>
       ${person(b.customer_name, b.phone, `নমস্কার, আমি VIRA Ride-এর রাইডার। বুকিং ${b.code}`)}
       ${qrChips}${waitBox}
-      ${trip(b)}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${meta(b)}
+      ${trip(b)}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${meta(b)}${b.wait_charge > 0 ? `<p class="note warn">⏱️ অতিরিক্ত ওয়েটিং চার্জ (+${money(b.wait_charge)}) ভাড়ায় যোগ হয়েছে</p>` : ''}
       <a class="btn dark" ${ext} href="${directions(b, k)}">${icon('go')} ${on ? 'গন্তব্যে' : 'পিকআপে'} ন্যাভিগেশন</a>
       ${on ? `<p class="center bigfare">কাস্টমার থেকে নিন <b>${money(b.fare)}</b></p>${qrBtn}<div class="row"><button class="btn grow" data-act="finish" data-id="${id}" data-n="cash">ক্যাশ পেয়েছি</button><button class="btn grow" data-act="finish" data-id="${id}" data-n="upi">UPI পেয়েছি</button></div>`
         : `${b.arrived_at ? '' : `<button class="btn big" data-act="arrived" data-id="${id}">পিকআপে পৌঁছে গেছি</button>`}<form class="otpform" data-form="start" data-id="${id}"><input id="otp-${id}" data-keep inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="OTP" aria-label="কাস্টমারের OTP"><button class="btn">রাইড শুরু</button></form>
@@ -679,6 +722,11 @@
     'tg-toggle': (id, el) => act('admin', 'admin_toggle_target', { p_id: id, p_active: el.dataset.n === '1' }, el.dataset.n === '1' ? 'টার্গেট পাবলিশ হয়েছে!' : 'টার্গেট বন্ধ করা হয়েছে'),
     'tg-del-ask': id => confirmBox('এই টার্গেটটি মুছে ফেলবেন?', 'মুছুন', 'tg-del', id),
     'tg-del': id => act('admin', 'admin_delete_target', { p_id: id }, 'টার্গেট মুছে ফেলা হয়েছে'),
+    'pm-new': () => promoFormModal(null),
+    'pm-edit': id => { const x = (S.admin.promos || []).find(t => t.id === id); if (x) promoFormModal(x); },
+    'pm-toggle': (id, el) => act('admin', 'admin_toggle_promo', { p_id: id, p_active: el.dataset.n === '1' }, el.dataset.n === '1' ? 'প্রোমো কোড চালু হয়েছে!' : 'প্রোমো কোড বন্ধ করা হয়েছে'),
+    'pm-del-ask': id => confirmBox('এই প্রোমো কোডটি মুছে ফেলবেন?', 'মুছুন', 'pm-del', id),
+    'pm-del': id => act('admin', 'admin_delete_promo', { p_id: id }, 'প্রোমো কোড মুছে ফেলা হয়েছে'),
     'user-detail': id => { const i = id.indexOf(':'); return showUserDetail(id.slice(0, i), id.slice(i + 1)); },
     'dl-user': id => { const i = id.indexOf(':'); return exportUserCsv(id.slice(0, i), id.slice(i + 1)); },
     'cust-reset-ask': ph => modal(`<h3>পাসওয়ার্ড রিসেট / আনলক</h3><p class="hint">মোবাইল: <b>${esc(ph)}</b> (নিরাপত্তার জন্য পুরোনো পাসওয়ার্ড এনক্রিপ্টেড থাকে, তাই নতুন পাসওয়ার্ড সেট করুন)</p><form data-form="cust-reset" data-id="${esc(ph)}"><label>নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)<input id="ar-pass" required minlength="8" maxlength="72" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"></label><button class="btn big">রিসেট ও আনলক করুন</button></form>`),
@@ -789,7 +837,7 @@
     },
     'rpro-reject': form => act('admin', 'admin_review_rider_profile', { p_rider: form.dataset.id, p_approve: false, p_reason: optVal('rj-why') || null }, 'অনুরোধ বাতিল করা হয়েছে'),
     comm: form => act('admin', 'admin_record_commission', { p_rider: form.dataset.id, p_amount: Math.round(Number(val('cm-amt'))), p_note: val('cm-note') }, 'কমিশন জমা রেকর্ড হয়েছে!'),
-    start: async form => { const id = form.dataset.id; await act('rider', 'rider_start', { p_id: id, p_otp: val('otp-' + id) }); },
+    start: async form => { const id = form.dataset.id; const o = await act('rider', 'rider_start', { p_id: id, p_otp: val('otp-' + id) }); if (o && o.ok && o.wait_charge > 0) toast(`রাইড শুরু! অতিরিক্ত ওয়েটিং চার্জ +${money(o.wait_charge)} যুক্ত হয়েছে`); },
     campaign: form => act('admin', 'admin_save_campaign', {
       p_id: form.dataset.id || null, p_title: val('ad-title'), p_body: val('ad-body') || null,
       p_kind: val('ad-kind'), p_target: val('ad-target'), p_media_url: val('ad-media') || null,
@@ -806,6 +854,18 @@
     fare: form => act('admin', 'admin_edit', { p_id: form.dataset.id, p_km: Number(val('e-km')), p_fare: Math.round(Number(val('e-fare'))) }, 'সেভ হলো'),
     riderfare: form => act('rider', 'rider_fare_request', { p_id: form.dataset.id, p_fare: Math.round(Number(val('rf-new'))) }, 'ভাড়া বাড়ানোর অনুরোধ পাঠানো হয়েছে!'),
     refset: () => act('admin', 'admin_save_ref_settings', { p_enabled: $('#rf-on').checked, p_discount: Math.round(Number(val('rf-amt'))) }, 'রেফার সেটিং সেভ হয়েছে!'),
+    promo: form => act('admin', 'admin_save_promo', {
+      p_id: form.dataset.id || null, p_code: val('pm-code').toUpperCase(), p_type: val('pm-type'),
+      p_val: Math.round(Number(val('pm-val'))), p_max_disc: Math.round(Number(val('pm-maxd'))),
+      p_min_fare: Math.round(Number(val('pm-minf'))), p_max_uses: Math.round(Number(val('pm-uses'))),
+      p_active: $('#pm-active').checked, p_expires: val('pm-exp') ? new Date(val('pm-exp')).toISOString() : null
+    }, 'প্রোমো কোড সেভ হয়েছে!'),
+    pricingrules: () => act('admin', 'admin_save_pricing_rules', {
+      p_night_on: $('#pr-non').checked, p_night_start: Math.round(Number(val('pr-nst'))),
+      p_night_end: Math.round(Number(val('pr-nen'))), p_night_type: val('pr-nt'),
+      p_night_val: Math.round(Number(val('pr-nv'))), p_free_wait: Math.round(Number(val('pr-fw'))),
+      p_wait_per_min: Math.round(Number(val('pr-wpm'))), p_dispatch_km: Number(val('pr-dkm'))
+    }, 'নাইট ও স্মার্ট ডিসপ্যাচ সেটিং সেভ হয়েছে!'),
     tkreply: form => act('admin', 'admin_reply_ticket', { p_id: form.dataset.id, p_status: val('tk-st'), p_reply: val('tk-ans') }, 'উত্তর পাঠানো হয়েছে!'),
     rsupport: async () => {
       const me = S.rider && S.rider.me; if (!me) return;

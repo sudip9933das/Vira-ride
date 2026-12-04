@@ -69,7 +69,8 @@
   }
   const S = {
     settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
-      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10 },
+      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10,
+      free_wait_mins: 5, wait_per_min: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5 },
     error: '', seen: null, lastRing: 0, authed: {}, admin: null, adminVer: null, rider: null, rides: [], ads: []
   };
 
@@ -77,6 +78,16 @@
   const route = () => { const h = location.hash.slice(1); return ROUTES.includes(h) ? h : APP_HOME; };
   const go = (h, replace) => { if (route() === h) return render(); if (replace) location.replace('#' + h); else location.hash = h; };
   const fareFor = km => { const s = S.settings; return km <= s.base_km ? s.base_fare : Math.max(s.base_fare, Math.round(km * s.per_km)); };
+  function nightCharge(rawFare, whenTs) {
+    const s = S.settings;
+    if (!s || !s.night_enabled || !(Number(s.night_val) > 0)) return 0;
+    const d = whenTs ? new Date(whenTs) : new Date();
+    const istHr = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(d)) % 24;
+    const st = Number(s.night_start ?? 22), en = Number(s.night_end ?? 5);
+    const isNight = st === en ? false : st > en ? (istHr >= st || istHr < en) : (istHr >= st && istHr < en);
+    if (!isNight) return 0;
+    return s.night_type === 'flat' ? Math.round(Number(s.night_val) || 0) : Math.round(rawFare * (Number(s.night_val) || 0) / 100);
+  }
   const center = () => ({ lat: S.settings.center_lat, lng: S.settings.center_lng });
   const tel = p => 'tel:+91' + esc(p);
   const wa = (p, text) => `https://wa.me/${p ? '91' + esc(p) : ''}?text=${encodeURIComponent(text)}`;
@@ -483,7 +494,7 @@
     refreshSosLocation();
   }
 
-  Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage,
+  Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, nightCharge, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage,
     toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn, sfx, confetti, getTheme, applyTheme });
 
   V.start = function () {
@@ -523,6 +534,12 @@
     const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 950);
     api.rpc('customer', 'get_settings').then(s => { if (s) { S.settings = s; V.map.refit(); render(); } }).catch(e => toast(msg(e)));
     if (APP === 'customer' || APP === 'rider') V.ads.load(APP).then(() => { render(); setTimeout(() => { if ((APP === 'customer' && route() === 'book') || (APP === 'rider' && S.rider && S.rider.me)) V.ads.showPopup(); }, 800); });
+    if (api.subscribe && !DEMO) {
+      api.subscribe(APP, ['bookings', 'riders', 'support_tickets'], () => {
+        if (APP === 'admin') S.adminVer = null;
+        if (!document.hidden) refresh();
+      });
+    }
     refresh();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => V.start()); else setTimeout(() => V.start());

@@ -56,7 +56,20 @@
         const { data } = await c.auth.getSession();
         return !!data.session;
       },
-      async logout(role) { const c = await client(role); await c.auth.signOut(); }
+      async logout(role) { const c = await client(role); await c.auth.signOut(); },
+      async subscribe(role, tables, onChange) {
+        try {
+          const c = await client(role);
+          let t;
+          const bump = () => { clearTimeout(t); t = setTimeout(() => { try { onChange(); } catch (e) {} }, 400); };
+          let ch = c.channel('vira-rt-' + role);
+          (tables || ['bookings']).forEach(tb => {
+            ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: tb }, bump);
+          });
+          ch.subscribe();
+          return () => { try { c.removeChannel(ch); } catch (e) {} };
+        } catch (e) { return () => {}; }
+      }
     };
   }
 
@@ -70,13 +83,15 @@
     function seed() {
       const s = {
         rev: 1, seq: 1001,
-        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, ref_enabled: true, ref_discount: 10,
+        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, wait_per_min: 2, ref_enabled: true, ref_discount: 10, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5,
           center_lat: 22.071444, center_lng: 87.336914, radius_km: 30,
           places: [{ n: 'বেলদা স্টেশন', lat: 22.071444, lng: 87.336914 }, { n: 'বেলদা কলেজ', lat: 22.0753023, lng: 87.3296615 }] },
         locations: {},
         customers: [{ name: 'Demo Customer', phone: '9000000099', password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
         campaigns: [{ id: 'demo-ad-1', title: 'স্বাগতম অফার! প্রথম রাইডে ₹১০ ছাড়', body: 'বন্ধুদের রেফার করুন আর প্রতি রাইডে বাঁচান। সীমিত সময়ের অফার!', kind: 'banner', target: 'customer', media_url: '', cta_text: 'এখনই কল করুন', cta_url: 'tel:+919332773228', active: true, starts_at: null, ends_at: null, views: 24, clicks: 6, created_at: now() }],
         targets: [{ id: 'demo-t1', title: 'দৈনিক বোনাস', period: 'daily', target_rides: 10, bonus_amount: 100, active: true, created_at: now() }],
+        promos: [{ id: 'demo-p1', code: 'VIRA10', discount_type: 'flat', discount_val: 10, max_discount: 50, min_fare: 20, max_uses: 100, used_count: 0, active: true, expires_at: null, created_at: now() }],
+        reset_otps: [],
         tickets: [],
         commission_payments: [{ id: 'cp1', rider_id: 'demo-r1', amount: 20, note: 'ক্যাশ জমা', created_at: now() }],
         riders: [1, 2, 3].map(n => ({ id: 'demo-r' + n, name: 'Demo Rider ' + n, phone: '900000000' + n, vehicle_no: 'WB-34-VR-100' + n,
@@ -304,6 +319,50 @@
         if (d < 0 || d > 500) fail('bad_settings');
         s.settings.ref_enabled = !!a.p_enabled; s.settings.ref_discount = d; return true;
       },
+      validate_promo(s, a) {
+        const cd = String(a.p_code || '').trim().toUpperCase(), fare = Number(a.p_fare) || 0;
+        const pr = (s.promos || []).find(x => x.code.toUpperCase() === cd);
+        if (!pr || !pr.active) return { ok: false, error: 'এই প্রোমো কোডটি চালু নেই' };
+        if (pr.expires_at && new Date(pr.expires_at) < Date.now()) return { ok: false, error: 'প্রোমো কোডের মেয়াদ শেষ হয়েছে' };
+        if (pr.max_uses > 0 && pr.used_count >= pr.max_uses) return { ok: false, error: 'প্রোমো কোডের সীমা শেষ হয়েছে' };
+        if (fare < pr.min_fare) return { ok: false, error: 'সর্বনিম্ন ভাড়া ₹' + pr.min_fare + ' হতে হবে' };
+        let disc = pr.discount_type === 'percent' ? Math.min(pr.max_discount, Math.round(fare * pr.discount_val / 100)) : pr.discount_val;
+        disc = Math.max(0, Math.min(disc, Math.max(0, fare - 10)));
+        return { ok: true, code: pr.code, discount: disc, type: pr.discount_type, val: pr.discount_val };
+      },
+      admin_save_promo(s, a) {
+        const cd = String(a.p_code || '').trim().toUpperCase(), val = Math.round(Number(a.p_val) || 0);
+        if (cd.length < 3 || !/^[A-Z0-9_-]+$/.test(cd) || val < 1) fail('bad_settings');
+        s.promos = s.promos || [];
+        const d = { code: cd, discount_type: a.p_type === 'percent' ? 'percent' : 'flat', discount_val: val, max_discount: Math.max(1, Number(a.p_max_disc) || 50), min_fare: Math.max(0, Number(a.p_min_fare) || 0), max_uses: Math.max(0, Number(a.p_max_uses) || 100), active: !!a.p_active, expires_at: a.p_expires || null };
+        if (a.p_id) { const pr = s.promos.find(x => x.id === a.p_id); if (!pr) return null; Object.assign(pr, d); return pr; }
+        const pr = Object.assign({ id: uid(), used_count: 0, created_at: now() }, d); s.promos.unshift(pr); return pr;
+      },
+      admin_toggle_promo(s, a) { const pr = (s.promos || []).find(x => x.id === a.p_id); if (!pr) return false; pr.active = !!a.p_active; return true; },
+      admin_delete_promo(s, a) { s.promos = (s.promos || []).filter(x => x.id !== a.p_id); return true; },
+      admin_save_pricing_rules(s, a) {
+        Object.assign(s.settings, { night_enabled: !!a.p_night_on, night_start: Number(a.p_night_start) || 22, night_end: Number(a.p_night_end) || 5, night_type: a.p_night_type === 'flat' ? 'flat' : 'percent', night_val: Number(a.p_night_val) || 0, free_wait_mins: Number(a.p_free_wait) || 5, wait_per_min: Number(a.p_wait_per_min) || 0, dispatch_radius_km: Number(a.p_dispatch_km) || 5 });
+        return true;
+      },
+      customer_request_reset_otp(s, a) {
+        const ph = String(a.p_phone || '').trim();
+        if (!/^[6-9]\d{9}$/.test(ph)) fail('bad_phone');
+        if (!(s.customers || []).some(c => c.phone === ph)) return { ok: false, error: 'এই নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি' };
+        s.reset_otps = (s.reset_otps || []).filter(x => x.phone !== ph);
+        s.reset_otps.unshift({ phone: ph, otp: String(Math.floor(100000 + Math.random() * 900000)), expires_at: new Date(Date.now() + 600000).toISOString(), tries: 0, created_at: now() });
+        return { ok: true };
+      },
+      customer_reset_password_otp(s, a) {
+        const ph = String(a.p_phone || '').trim(), pw = String(a.p_new || '');
+        if (pw.length < 8 || pw.length > 72 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) fail('weak_pass');
+        const rec = (s.reset_otps || []).find(x => x.phone === ph);
+        if (!rec || new Date(rec.expires_at) < Date.now()) return { ok: false, error: 'OTP-র মেয়াদ শেষ হয়েছে, আবার OTP নিন' };
+        if (rec.otp !== String(a.p_otp || '').trim()) { rec.tries++; return { ok: false, error: 'wrong_otp' }; }
+        const c = (s.customers || []).find(x => x.phone === ph); if (!c) return { ok: false, error: 'bad_login' };
+        c.password = pw; c.failed = 0; c.locked_until = 0; c.token = uid();
+        s.reset_otps = (s.reset_otps || []).filter(x => x.phone !== ph);
+        return { ok: true, name: c.name, phone: c.phone, token: c.token, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null };
+      },
       create_ticket(s, a) {
         const msg = String(a.p_message || '').trim(), cat = String(a.p_category || '').trim();
         if (msg.length < 3 || cat.length < 2) fail('bad_note');
@@ -316,7 +375,7 @@
         const t = (s.tickets || []).find(x => x.id === a.p_id); if (!t) return false;
         t.status = a.p_status; t.admin_reply = String(a.p_reply || '').trim() || null; t.replied_at = now(); return true;
       },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], promos: s.promos || [], reset_otps: (s.reset_otps || []).filter(o => new Date(o.expires_at) > Date.now()), tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
@@ -465,7 +524,7 @@
       if (!r || !r.approved || r.blocked) fail('not_approved');
       return r;
     }
-    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'customer_profile', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
+    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'validate_promo', 'customer_profile', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
     const QUIET = ['rider_ping', 'campaign_hit']; // admin-এর list বারবার refresh না করার জন্য
     return {
       mode: 'demo',

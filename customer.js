@@ -1,14 +1,14 @@
 /* কাস্টমার: ম্যাপ → পিকআপ/গন্তব্য → রাস্তার দূরত্ব → কনফার্ম → লাইভ ট্র্যাকিং */
 (function () {
   'use strict';
-  const V = window.V, { api, ls, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, mapPoint, chip, trip, header, ava, compressImage, toast, modal, confirmBox, render, refresh } = V;
+  const V = window.V, { api, ls, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, nightCharge, center, tel, wa, ext, mapPoint, chip, trip, header, ava, compressImage, toast, modal, confirmBox, render, refresh } = V;
   const RIDES_KEY = 'vira_rides_' + api.mode;
   const read = (k, d) => { try { return JSON.parse(ls.get(k)) || d; } catch (e) { return d; } };
   const myRides = () => read(RIDES_KEY, []);
   const CUST_KEY = 'vira_customer_' + api.mode;
   const cust = () => { const c = read(CUST_KEY, null); return c && c.name && c.token && /^[6-9]\d{9}$/.test(c.phone) ? c : null; };
   const needCustAuth = () => V.APP === 'customer' && !cust();
-  const blank = () => ({ later: false, at: '', note: '', ref: '', pay: 'cash', more: false });
+  const blank = () => ({ later: false, at: '', note: '', ref: '', pay: 'cash', more: false, promo: '', promoApplied: null });
   const T = S.trip = { pickup: null, drop: null, quote: null, field: 'drop', authTab: 'login', form: Object.assign({ name: '', phone: '', edit: false }, blank()),
     results: null, query: '', searching: false, pin: null, gpsTried: false, me: null, track: null, list: false, phone: false };
   S.nearRiders = S.nearRiders || [];
@@ -39,6 +39,7 @@
           <label>ইমার্জেন্সি কন্টাক্ট নম্বর (ঐচ্ছিক)<input id="c-emg" data-keep inputmode="numeric" maxlength="14" placeholder="পরিবারের মোবাইল নম্বর"></label>
         </details>` : ''}
         <button class="btn big">${reg ? 'অ্যাকাউন্ট খুলুন' : 'লগইন করুন'}</button>
+        ${!reg ? '<div class="center" style="margin-top:8px"><button type="button" class="link" data-act="forgot-ask">পাসওয়ার্ড ভুলে গেছেন? (OTP রিসেট)</button></div>' : ''}
       </form>
       ${V.DEMO ? '<button type="button" class="btn ghost big pad" data-act="demo-cust">ডেমো কাস্টমার হিসেবে ঢুকুন</button>' : ''}
       <div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
@@ -294,20 +295,35 @@
     const q = T.quote || { loading: true }, f = T.form, s = S.settings;
     const ready = q.km !== undefined && !q.loading && !q.error;
     const problem = !inArea(a) ? V.ERR.outside_area : V.straightKm(a, b) < .05 ? V.ERR.same_place : ready && q.km > s.max_km ? `${s.max_km} km-এর বেশি দূরত্বের জন্য সরাসরি কল করুন।` : '';
-    const fare = ready ? fareFor(q.km) : 0;
+    const rawFare = ready ? fareFor(q.km) : 0;
+    const nChg = ready && nightCharge ? nightCharge(rawFare, f.later && f.at ? f.at : null) : 0;
+    const subFare = rawFare + nChg;
+    const refValid = !f.promoApplied && s.ref_enabled !== false && (s.ref_discount || 0) > 0 && /^[6-9]\d{9}$/.test((f.ref || '').trim()) && (f.ref || '').trim() !== ((cust() && cust().phone) || f.phone);
+    const discAmt = ready ? Math.min(Math.max(0, subFare - 10), f.promoApplied ? Number(f.promoApplied.discount || 0) : (refValid ? Number(s.ref_discount || 0) : 0)) : 0;
+    const fare = ready ? Math.max(10, subFare - discAmt) : 0;
+    const breakHtml = (nChg > 0 || discAmt > 0) ? `<div class="farebreak">
+      <div><span>রাইড ভাড়া</span><b>${money(rawFare)}</b></div>
+      ${nChg > 0 ? `<div class="night"><span>🌙 নাইট চার্জ</span><b>+${money(nChg)}</b></div>` : ''}
+      ${discAmt > 0 ? `<div class="disc"><span>🎟️ ${f.promoApplied ? 'প্রোমো (' + esc(f.promoApplied.code) + ')' : 'রেফারেল ছাড়'}</span><b>−${money(discAmt)}</b></div>` : ''}
+      <div class="tot"><span>মোট ভাড়া</span><b>${money(fare)}</b></div></div>` : '';
+    const promoHtml = f.promoApplied
+      ? `<div class="warn" style="display:flex;justify-content:space-between;align-items:center;margin:8px 0"><span>🎟️ <b>${esc(f.promoApplied.code)}</b> অ্যাপ্লাই হয়েছে (−${money(discAmt)})</span><button type="button" class="link red" style="padding:0" data-act="clear-promo">সরান</button></div>`
+      : `<div class="promorow"><input id="f-promo" data-f="promo" maxlength="24" value="${esc(f.promo || '')}" placeholder="প্রোমো কোড (যেমন: VIRA10)" aria-label="প্রোমো কোড"><button type="button" class="btn dark" data-act="apply-promo">অ্যাপ্লাই</button></div>`;
     let body;
     if (problem) body = `<p class="warn">${problem}</p><div class="row"><button class="btn ghost" data-act="edit" data-id="drop">জায়গা বদলান</button><a class="btn" href="${tel(s.phone)}">কল করুন</a></div>`;
     else if (q.error) body = `<p class="warn">${esc(q.error)}</p><div class="row"><button class="btn ghost" data-act="retry">আবার চেষ্টা</button><a class="btn" href="${tel(s.phone)}">ফোনে বুক করুন</a></div>`;
     else if (!ready) body = '<div class="loading"><i></i><p>রাস্তা ধরে দূরত্ব বের করা হচ্ছে…</p></div>';
-    else body = `<div class="ridecard"><span class="bikeic">${icon('bike')}</span><span><b>VIRA বাইক</b><small><strong>${q.km} km</strong> · প্রায় ${q.mins} মিনিট</small></span><em>${money(fare)}</em></div>
+    else body = `<div class="ridecard"><span class="bikeic">${icon('bike')}</span><span><b>VIRA বাইক</b><small><strong>${q.km} km</strong> · প্রায় ${q.mins} মিনিট${nChg > 0 ? ' · 🌙 নাইট' : ''}</small></span><em>${money(fare)}</em></div>
+      ${breakHtml}
       <form data-form="book">
       ${seg('later', f.later ? '1' : '0', [['0', 'এখনই'], ['1', 'পরে']])}${f.later ? field('at', 'কখন যাবেন?', `type="datetime-local" min="${dtLocal(Date.now())}" max="${dtLocal(Date.now() + 30 * 86400000)}" required`) : ''}
       ${seg('pay', f.pay, [['cash', 'ক্যাশ'], ['upi', 'UPI']])}
+      ${promoHtml}
       <button type="button" class="link" data-act="more">${f.more ? '− কম দেখান' : '+ নোট / রেফার কোড'}</button>
       ${f.more ? field('note', 'রাইডারের জন্য নোট', 'maxlength="300" placeholder="ল্যান্ডমার্ক, লাগেজ…"') + field('ref', 'রেফার করা বন্ধুর নম্বর', 'inputmode="numeric" maxlength="10"') : ''}
       ${T.phone ? `<div class="two">${field('name', 'কাস্টমারের নাম', 'required maxlength="60" autocomplete="name"')}${field('phone', 'মোবাইল নম্বর', 'required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" autocomplete="tel-national"')}</div>` : ''}
       <button class="btn big confirm">${T.phone ? 'বুকিং যোগ করুন' : 'বুকিং কনফার্ম করুন'} · ${money(fare)}</button></form>
-      <p class="hint center">ওয়েটিং চার্জ আলাদা হতে পারে</p>`;
+      <p class="hint center">${s.free_wait_mins || 5} মিনিট ফ্রি ওয়েটিং${s.wait_per_min ? `, তারপর ₹${s.wait_per_min}/মিনিট` : ''}</p>`;
     return {
       map: { markers: [pt('pickup', a), pt('drop', b)], path: ready ? q.path : null, fit: (ready ? q.path : []).concat([[a.lat, a.lng], [b.lat, b.lng]]), fitKey: 'quote:' + key(a, b) + ready },
       html: `<div class="float-top"><button class="fab" data-act="back" aria-label="পিছনে">${icon('back')}</button></div>
@@ -354,6 +370,27 @@
     T.custPhotoDraft = undefined;
     toast('প্রোফাইল আপডেট হয়েছে!'); render();
   };
+  V.forms['forgot-req'] = async () => {
+    const ph = val('fp-phone');
+    const res = await api.rpc('customer', 'customer_request_reset_otp', { p_phone: ph });
+    if (!res || !res.ok) throw new Error((res && res.error) || 'bad_phone');
+    toast('OTP পাঠানো হয়েছে! SMS / WhatsApp চেক করুন।');
+    modal(`<h3>🔑 নতুন পাসওয়ার্ড সেট করুন</h3><p class="hint">মোবাইল: <b>${esc(ph)}</b> · ৬ সংখ্যার OTP দিন (১০ মিনিট বৈধ)</p>
+      <form data-form="forgot-set" data-id="${esc(ph)}">
+        <label>৬ সংখ্যার OTP<input id="fp-otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="123456"></label>
+        ${pwField('fp-new', 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)', 'required minlength="8" maxlength="72" autocomplete="new-password" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"')}
+        ${pwField('fp-new2', 'পাসওয়ার্ড আবার লিখুন', 'required minlength="8" maxlength="72" autocomplete="new-password"')}
+        <button class="btn big">পাসওয়ার্ড রিসেট ও লগইন</button>
+      </form>`);
+  };
+  V.forms['forgot-set'] = async form => {
+    const ph = form.dataset.id, pw = document.getElementById('fp-new').value, pw2 = document.getElementById('fp-new2').value;
+    if (pw !== pw2) throw new Error('pass_mismatch');
+    const u = await api.rpc('customer', 'customer_reset_password_otp', { p_phone: ph, p_otp: val('fp-otp'), p_new: pw });
+    if (!u || !u.ok) throw new Error((u && u.error) || 'wrong_otp');
+    ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token, email: u.email || null, dob: u.dob || null, address: u.address || null, emergency_contact: u.emergency_contact || null, photo_url: u.photo_url || null }));
+    V.closeModal(); toast('পাসওয়ার্ড রিসেট ও লগইন সম্পন্ন!'); V.enter.book(); render();
+  };
   V.forms.chpass = async () => {
     const u = cust(); if (!u) return;
     const oldPw = document.getElementById('cp-old').value, newPw = document.getElementById('cp-new').value, newPw2 = document.getElementById('cp-new2').value;
@@ -370,7 +407,7 @@
     const cname = phone ? f.name.trim() : u.name, cphone = phone ? f.phone.trim() : u.phone;
     const args = { p_name: cname, p_phone: cphone, p_pickup: a.name.slice(0, 200), p_drop: b.name.slice(0, 200), p_km: q.km, p_mins: q.mins,
       p_lat: a.lat, p_lng: a.lng, p_dlat: b.lat, p_dlng: b.lng, p_when: f.later && f.at ? new Date(f.at).toISOString() : null,
-      p_note: f.note.trim() || null, p_ref: f.ref.trim() || null, p_pay: f.pay };
+      p_note: f.note.trim() || null, p_ref: f.ref.trim() || null, p_pay: f.pay, p_promo: (f.promoApplied && f.promoApplied.code) || null };
     const out = await api.rpc(phone ? 'admin' : 'customer', 'create_booking', args);
     const path = q.path.filter((_, i, l) => i % Math.ceil(l.length / 200) === 0 || i === l.length - 1);
     if (phone) {
@@ -426,7 +463,7 @@
   }
   function history() {
     return S.rides.map(b => `<article class="card"><div class="head"><span><b>${esc(b.code)}</b><small>${when(b.created_at)}</small></span>${chip(b.status, b.status === 'new' ? 'রাইডার খোঁজা হচ্ছে' : '')}</div>${trip(b)}
-      <div class="meta"><span>${esc(b.km)} km</span><b>${money(b.fare)}</b>${OPEN.includes(b.status) ? `<button class="pill solid" data-act="track" data-id="${esc(b.id)}">ট্র্যাক করুন</button>` : ''}</div>
+      <div class="meta"><span>${esc(b.km)} km</span><b>${money(b.fare)}</b>${OPEN.includes(b.status) ? `<button class="pill solid" data-act="track" data-id="${esc(b.id)}">ট্র্যাক করুন</button>` : b.status === 'completed' ? `<button class="pill" data-act="receipt" data-id="${esc(b.id)}">🧾 রিসিপ্ট</button>` : ''}</div>
       ${b.status === 'completed' ? `<div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-id="${esc(b.id)}" data-n="${n}" ${b.rating ? 'disabled' : ''} class="${b.rating >= n ? 'on' : ''}" aria-label="${n} star">★</button>`).join('')}</div>${b.rating ? '' : '<p class="hint center">রাইড কেমন লাগলো?</p>'}` : ''}</article>`).join('');
   }
   V.views.rides = () => {
@@ -589,6 +626,38 @@
     'cancel-ask': id => confirmBox('বুকিং বাতিল করবেন?', 'হ্যাঁ, বাতিল', 'cancel', id),
     cancel: async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_cancel', { p_id: id, p_token: m.token }); V.closeModal(); toast(ok ? 'বুকিং বাতিল হয়েছে' : 'এখন আর বাতিল করা যাবে না'); await refresh(); },
     'accept-fare': async id => { const m = myRides().find(x => x.id === id); if (!m) return; const ok = await api.rpc('customer', 'customer_accept_fare', { p_id: id, p_token: m.token }); toast(ok ? 'নতুন ভাড়া অনুমোদন হয়েছে!' : 'আপডেট করা যায়নি'); await refresh(); },
+    'forgot-ask': () => modal(`<h3>🔑 পাসওয়ার্ড রিসেট (OTP)</h3><p class="hint">আপনার রেজিস্টার্ড মোবাইল নম্বর দিন।</p>
+      <form data-form="forgot-req"><label>মোবাইল নম্বর<input id="fp-phone" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" required placeholder="১০ সংখ্যার মোবাইল নম্বর"></label><button class="btn big">OTP পাঠান</button></form>`),
+    'apply-promo': async () => {
+      const cd = val('f-promo').toUpperCase();
+      if (!cd) { toast('প্রোমো কোড লিখুন'); return; }
+      const q = T.quote; if (!q || q.km === undefined) return;
+      const raw = fareFor(q.km) + (nightCharge ? nightCharge(fareFor(q.km), T.form.later && T.form.at ? T.form.at : null) : 0);
+      const res = await api.rpc('customer', 'validate_promo', { p_code: cd, p_fare: raw });
+      if (!res || !res.ok) { toast((res && res.error) || 'কোড সঠিক নয়'); return; }
+      T.form.promo = res.code; T.form.promoApplied = { code: res.code, discount: res.discount };
+      toast(`🎟️ ${res.code} অ্যাপ্লাই হয়েছে! ${money(res.discount)} ছাড়`); render();
+    },
+    'clear-promo': () => { T.form.promo = ''; T.form.promoApplied = null; render(); },
+    receipt: id => {
+      const b = S.rides.find(x => x.id === id); if (!b) return;
+      const r = b.rider || {}, baseF = b.base_calc_fare || Math.max(0, Number(b.fare || 0) - Number(b.night_charge || 0) - Number(b.wait_charge || 0) + Number(b.discount_amount || 0));
+      const rcText = `🧾 VIRA Ride রিসিপ্ট (${b.code})\nতারিখ: ${when(b.completed_at || b.created_at)}\nপিকআপ: ${b.pickup}\nগন্তব্য: ${b.drop_loc}\nদূরত্ব: ${b.km} km${r.name ? `\nরাইডার: ${r.name} (${r.vehicle_no || ''})` : ''}\nমোট ভাড়া: ${money(b.fare)} (${(b.pay_mode || b.pay_pref) === 'upi' ? 'UPI' : 'ক্যাশ'})`;
+      modal(`<div class="receipt">
+        <div class="receipt-top"><div style="display:flex;align-items:center;gap:10px"><img src="icon-192.png" alt="VIRA"><div><b>VIRA Ride রিসিপ্ট</b><small style="display:block;color:var(--mut)">${esc(b.code)} · ${when(b.completed_at || b.created_at)}</small></div></div>${chip('completed', 'সম্পন্ন ✓')}</div>
+        ${trip(b)}
+        ${r.name ? `<div class="kvlist"><div class="kv"><span>রাইডার</span><b>${esc(r.name)}</b></div>${r.vehicle_no ? `<div class="kv"><span>গাড়ির নম্বর</span><b>${esc(r.vehicle_no)}</b></div>` : ''}<div class="kv"><span>দূরত্ব</span><b>${esc(b.km)} km</b></div><div class="kv"><span>পেমেন্ট মাধ্যম</span><b>${(b.pay_mode || b.pay_pref) === 'upi' ? 'UPI' : 'ক্যাশ'}</b></div></div>` : ''}
+        <div class="farebreak">
+          <div><span>মূল রাইড ভাড়া</span><b>${money(baseF)}</b></div>
+          ${b.night_charge > 0 ? `<div class="night"><span>🌙 নাইট চার্জ</span><b>+${money(b.night_charge)}</b></div>` : ''}
+          ${b.wait_charge > 0 ? `<div class="night"><span>⏱️ অতিরিক্ত ওয়েটিং চার্জ</span><b>+${money(b.wait_charge)}</b></div>` : ''}
+          ${b.discount_amount > 0 ? `<div class="disc"><span>🎟️ ছাড়${b.promo_code ? ' (' + esc(b.promo_code) + ')' : ''}</span><b>−${money(b.discount_amount)}</b></div>` : ''}
+          <div class="tot"><span>মোট পরিশোধিত</span><b>${money(b.fare)}</b></div>
+        </div>
+      </div>
+      <div class="row no-print"><a class="btn wa" ${ext} href="${wa('', rcText)}">WhatsApp শেয়ার</a><button type="button" class="btn dark" data-act="print-rc">🖨️ প্রিন্ট / সেভ</button></div>`);
+    },
+    'print-rc': () => { window.print(); },
     rate: async (id, el) => { const m = myRides().find(x => x.id === id); if (!m) return; const n = Number(el.dataset.n); await api.rpc('customer', 'rate_booking', { p_id: id, p_token: m.token, p_stars: n }); if (n === 5 && V.confetti) V.confetti(); toast('ধন্যবাদ!'); await refresh(); }
   });
 
