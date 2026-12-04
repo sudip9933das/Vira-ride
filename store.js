@@ -83,11 +83,12 @@
     function seed() {
       const s = {
         rev: 1, seq: 1001,
-        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, wait_per_min: 2, ref_enabled: true, ref_discount: 10, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5,
+        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, wait_per_min: 2, ref_enabled: true, ref_discount: 10, ref_min_fare: 30, ref_min_km: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5,
           center_lat: 22.071444, center_lng: 87.336914, radius_km: 30,
           places: [{ n: 'বেলদা স্টেশন', lat: 22.071444, lng: 87.336914 }, { n: 'বেলদা কলেজ', lat: 22.0753023, lng: 87.3296615 }] },
         locations: {},
-        customers: [{ name: 'Demo Customer', phone: '9000000099', password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
+        customers: [{ name: 'Demo Customer', phone: '9000000099', referral_code: 'VRDM1099', ref_balance: 20, password: 'Demo1234', failed: 0, locked_until: 0, token: uid(), created_at: now() }],
+        referrals: [],
         campaigns: [{ id: 'demo-ad-1', title: 'স্বাগতম অফার! প্রথম রাইডে ₹১০ ছাড়', body: 'বন্ধুদের রেফার করুন আর প্রতি রাইডে বাঁচান। সীমিত সময়ের অফার!', kind: 'banner', target: 'customer', media_url: '', cta_text: 'এখনই কল করুন', cta_url: 'tel:+919332773228', active: true, starts_at: null, ends_at: null, views: 24, clicks: 6, created_at: now() }],
         targets: [{ id: 'demo-t1', title: 'দৈনিক বোনাস', period: 'daily', target_rides: 10, bonus_amount: 100, active: true, created_at: now() }],
         promos: [{ id: 'demo-p1', code: 'VIRA10', discount_type: 'flat', discount_val: 10, max_discount: 50, min_fare: 20, max_uses: 100, used_count: 0, active: true, expires_at: null, created_at: now() }],
@@ -138,7 +139,7 @@
       customer_profile(s, a) {
         const c = (s.customers || []).find(x => x.phone === String(a.p_phone || '').trim() && x.token === a.p_token);
         if (!c) return null;
-        return { name: c.name, phone: c.phone, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null };
+        return { name: c.name, phone: c.phone, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, referral_code: c.referral_code || 'VRDEMO01', ref_balance: c.ref_balance || 0 };
       },
       customer_update_profile(s, a) {
         const c = (s.customers || []).find(x => x.phone === String(a.p_phone || '').trim() && x.token === a.p_token);
@@ -317,7 +318,24 @@
       admin_save_ref_settings(s, a) {
         const d = Math.round(Number(a.p_discount) || 0);
         if (d < 0 || d > 500) fail('bad_settings');
-        s.settings.ref_enabled = !!a.p_enabled; s.settings.ref_discount = d; return true;
+        s.settings.ref_enabled = !!a.p_enabled; s.settings.ref_discount = d;
+        s.settings.ref_min_fare = Math.max(0, Number(a.p_min_fare) || 0);
+        s.settings.ref_min_km = Math.max(0, Number(a.p_min_km) || 0);
+        return true;
+      },
+      admin_review_referral(s, a) {
+        const rf = (s.referrals || []).find(x => x.id === a.p_id); if (!rf || rf.status !== 'pending') return false;
+        if (a.p_approve) {
+          const amt = Math.max(0, Number(a.p_amount ?? rf.reward_amount) || 0);
+          rf.status = 'approved'; rf.reward_amount = amt;
+          const c = (s.customers || []).find(x => x.phone === rf.referrer_phone);
+          if (c) c.ref_balance = (c.ref_balance || 0) + amt;
+        } else { rf.status = 'rejected'; rf.reward_amount = 0; }
+        return true;
+      },
+      admin_credit_wallet(s, a) {
+        const c = (s.customers || []).find(x => x.phone === String(a.p_phone || '').trim()); if (!c) return false;
+        c.ref_balance = Math.max(0, (c.ref_balance || 0) + Math.round(Number(a.p_amount) || 0)); return true;
       },
       validate_promo(s, a) {
         const cd = String(a.p_code || '').trim().toUpperCase(), fare = Number(a.p_fare) || 0;
@@ -375,7 +393,7 @@
         const t = (s.tickets || []).find(x => x.id === a.p_id); if (!t) return false;
         t.status = a.p_status; t.admin_reply = String(a.p_reply || '').trim() || null; t.replied_at = now(); return true;
       },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], promos: s.promos || [], reset_otps: (s.reset_otps || []).filter(o => new Date(o.expires_at) > Date.now()), tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], promos: s.promos || [], referrals: s.referrals || [], reset_otps: (s.reset_otps || []).filter(o => new Date(o.expires_at) > Date.now()), tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, referral_code: c.referral_code || 'VRDEMO01', referred_by: c.referred_by || null, ref_balance: c.ref_balance || 0, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });

@@ -9,7 +9,7 @@
   const kmText = k => k < 1 ? Math.round(k * 1000) + ' m' : k.toFixed(1) + ' km';
   const OPEN = ['new', 'forwarded', 'accepted', 'started'];
   const APP = window.VIRA_APP || 'customer';
-  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'support', 'settings'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
+  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'support', 'settings', 'terms'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
   const APP_HOME = { customer: 'book', rider: 'rider', admin: 'admin' }[APP] || 'book';
   const ROUTES = APP_ROUTES[APP] || APP_ROUTES.customer;
 
@@ -30,7 +30,7 @@
 
   const ERR = {
     bad_name: 'নাম ঠিক করে লিখুন', bad_phone: '১০ সংখ্যার সঠিক মোবাইল নম্বর দিন', bad_place: 'ম্যাপ থেকে পিকআপ ও গন্তব্য বাছুন',
-    bad_km: 'দূরত্ব ঠিক নেই। জায়গা দুটো আবার বাছুন।', bad_ref: 'বন্ধুর নম্বর ঠিক নেই (নিজের নম্বর দেবেন না)', bad_time: 'সঠিক সময় বাছুন (৩০ দিনের মধ্যে)',
+    bad_km: 'দূরত্ব ঠিক নেই। জায়গা দুটো আবার বাছুন।', bad_ref: 'বন্ধুর নম্বর ঠিক নেই (নিজের নম্বর দেবেন না)', bad_ref_code: 'রেফারেল কোডটি সঠিক নয়', bad_receiver: 'পার্সেল রিসিভারের নাম ঠিক করে লিখুন', bad_receiver_phone: 'রিসিভারের ১০ সংখ্যার সঠিক মোবাইল নম্বর দিন', bad_time: 'সঠিক সময় বাছুন (৩০ দিনের মধ্যে)',
     bad_note: 'নোট ছোট করে লিখুন', too_many: 'অনেকগুলো বুকিং হয়ে গেছে। একটু পরে চেষ্টা করুন বা কল করুন।',
     outside_area: 'পিকআপ আমাদের সার্ভিস এলাকার বাইরে', too_far: 'দূরত্ব সীমার বেশি। সরাসরি কল করুন।', same_place: 'পিকআপ ও গন্তব্য একই জায়গা',
     no_route: 'এই দুই জায়গার মধ্যে রাস্তা পাওয়া যায়নি। পিন রাস্তার কাছে সরান।', map_net: 'ম্যাপ সার্ভার পাওয়া যাচ্ছে না। ইন্টারনেট দেখে আবার চেষ্টা করুন।',
@@ -69,7 +69,7 @@
   }
   const S = {
     settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
-      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10,
+      center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10, ref_min_fare: 30, ref_min_km: 2,
       free_wait_mins: 5, wait_per_min: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5 },
     error: '', seen: null, lastRing: 0, authed: {}, admin: null, adminVer: null, rider: null, rides: [], ads: []
   };

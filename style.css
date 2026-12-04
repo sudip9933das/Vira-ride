@@ -452,3 +452,14 @@ body.dark .optbox summary { color: #60A5FA; }
   body > *:not(#modal), #modal .back, #modal .x, .no-print { display: none !important; }
   #modal .panel { position: static !important; transform: none !important; width: 100% !important; max-height: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; }
 }
+
+/* v31: Compact Natural Promo Control + Receipt Preview + Policy Cards */
+.promo-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: var(--soft2); border: 1px solid var(--line); font-size: 13px; }
+.promo-bar button.link { padding: 0; font-size: 13px; }
+.promo-mini { display: flex; gap: 6px; margin: 6px 0 8px; align-items: center; }
+.promo-mini input { flex: 1; margin: 0; padding: 8px 11px; font-size: 13px; border-radius: 10px; text-transform: uppercase; font-weight: 700; }
+.promo-mini button { padding: 8px 14px; font-size: 13px; border-radius: 10px; white-space: nowrap; }
+.rc-preview { width: 100%; border-radius: 14px; border: 1.5px solid var(--line); margin: 8px 0; box-shadow: var(--shadow); }
+.policy-card h3 { font-size: 15px; margin: 0 0 6px; }
+.policy-card p, .policy-card li { font-size: 13px; color: var(--mut); line-height: 1.55; }
+.policy-card ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
