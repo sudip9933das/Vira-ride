@@ -1,4 +1,4 @@
-/* ম্যাপ: Leaflet + (Geoapify অথবা পরীক্ষামূলক OSM / Photon / OSRM) */
+/* ম্যাপ: Leaflet + Geoapify Day/Night Tiles + Custom Markers + India Post DIGIPIN */
 (function () {
   'use strict';
   const V = window.V = window.V || {};
@@ -22,7 +22,6 @@
     } finally { clearTimeout(t); }
   }
   const uniq = a => [...new Set(a.filter(Boolean))];
-
   function gaPlace(r) { return { name: r.address_line1 || r.formatted || 'ম্যাপে বাছা জায়গা', sub: r.address_line2 || '', lat: r.lat, lng: r.lon }; }
   function phPlace(f) {
     const p = f.properties || {}, name = p.name || uniq([p.housenumber, p.street]).join(' ') || p.locality || p.district || p.city || p.county || 'ম্যাপে বাছা জায়গা';
@@ -30,28 +29,18 @@
       lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
   }
 
-  const DIGIPIN_GRID = [
-    ['F', 'C', '9', '8'],
-    ['J', '3', '2', '7'],
-    ['K', '4', '5', '6'],
-    ['L', 'M', 'P', 'T']
-  ];
+  const DIGIPIN_GRID = [['F', 'C', '9', '8'], ['J', '3', '2', '7'], ['K', '4', '5', '6'], ['L', 'M', 'P', 'T']];
   V.decodeDigipin = (code) => {
     const s = String(code || '').toUpperCase().replace(/[\s-]/g, '');
     if (!/^[2-9CFJKLMPT]{10}$/.test(s)) return null;
     let minLat = 2.5, maxLat = 38.5, minLon = 63.5, maxLon = 99.5;
     for (let i = 0; i < 10; i++) {
       let r = -1, c = -1;
-      for (let row = 0; row < 4; row++) {
-        const idx = DIGIPIN_GRID[row].indexOf(s[i]);
-        if (idx !== -1) { r = row; c = idx; break; }
-      }
+      for (let row = 0; row < 4; row++) { const idx = DIGIPIN_GRID[row].indexOf(s[i]); if (idx !== -1) { r = row; c = idx; break; } }
       if (r === -1) return null;
       const latDiv = (maxLat - minLat) / 4, lonDiv = (maxLon - minLon) / 4;
-      const nMaxLat = maxLat - r * latDiv;
-      minLat = nMaxLat - latDiv; maxLat = nMaxLat;
-      const nMinLon = minLon + c * lonDiv;
-      minLon = nMinLon; maxLon = nMinLon + lonDiv;
+      const nMaxLat = maxLat - r * latDiv; minLat = nMaxLat - latDiv; maxLat = nMaxLat;
+      const nMinLon = minLon + c * lonDiv; minLon = nMinLon; maxLon = nMinLon + lonDiv;
     }
     return { lat: Number(((minLat + maxLat) / 2).toFixed(6)), lng: Number(((minLon + maxLon) / 2).toFixed(6)), kind: 'digipin', code: `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}` };
   };
@@ -59,23 +48,17 @@
     const s = String(raw || '').trim();
     if (!s) return null;
     const cm = s.match(/(-?\d{1,2}\.\d{2,})\s*°?\s*[NSns]?\s*[,\s]\s*(-?\d{1,3}\.\d{2,})\s*°?\s*[EWew]?/);
-    if (cm) {
-      const lat = Number(cm[1]), lng = Number(cm[2]);
-      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng, kind: 'coords' };
-    }
+    if (cm) { const lat = Number(cm[1]), lng = Number(cm[2]); if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng, kind: 'coords' }; }
     const dp = V.decodeDigipin(s);
     if (dp) return dp;
     const dm = s.toUpperCase().match(/\b([2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{4})\b/);
-    if (dm) return V.decodeDigipin(dm[1]);
-    return null;
+    return dm ? V.decodeDigipin(dm[1]) : null;
   };
 
   V.geo = {
     trial: !KEY,
-    /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */
     async search(q, area) {
       const { lat, lng, radius } = area;
-      // 1. Direct coordinates, Google Maps link, or India Post DIGIPIN
       const parsed = V.parseLocInput(q);
       if (parsed) {
         const { lat: plat, lng: plng } = parsed;
@@ -92,14 +75,12 @@
       const viewbox = `${(lng - dx).toFixed(4)},${(lat + dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat - dy).toFixed(4)}`;
       const out = [];
       const addUniq = list => list.forEach(p => { if (p && typeof p.lat === 'number' && !out.some(x => V.straightKm(x, p) < 0.08)) out.push(p); });
-      // 2. Primary: Geoapify (if key present)
       if (KEY) {
         try {
           const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
           addUniq((j.results || []).map(gaPlace));
         } catch (e) {}
       }
-      // 3. Fallback / Rural village boost: OSM Nominatim + Photon
       if (out.length < 4) {
         const [nom, ph] = await Promise.all([
           getJSON(`https://nominatim.openstreetmap.org/search?format=json&q=${enc(q + ', West Bengal')}&viewbox=${viewbox}&bounded=1&limit=6&addressdetails=1`).catch(() => []),
@@ -113,7 +94,6 @@
       }
       return out.slice(0, 10);
     },
-    /* ম্যাপের বিন্দু থেকে জায়গার নাম */
     async reverse(lat, lng) {
       let p;
       if (KEY) {
@@ -123,10 +103,8 @@
         const j = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
         p = j.features && j.features[0] && phPlace(j.features[0]);
       }
-      // নাম কাছের জায়গার, কিন্তু অবস্থান ঠিক যেখানে pin
       return { name: p ? p.name : 'ম্যাপে বাছা জায়গা', sub: p ? p.sub : `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
     },
-    /* রাস্তা ধরে দূরত্ব */
     async route(a, b) {
       let meters, secs, path;
       if (KEY) {
@@ -147,9 +125,22 @@
     }
   };
 
-  /* ---------- ম্যাপ view ---------- */
-  let loading, map, line, casing, fitKey, onMove, latest;
+  /* ---------- ম্যাপ view (Day/Night Tiles + 3D Pins + Pulsing GPS + Top-View Bike) ---------- */
+  let loading, map, tiles, tileTheme = '', line, casing, fitKey, onMove, latest;
   const marks = {};
+  const isDarkMap = () => document.body.classList.contains('dark') && !document.body.classList.contains('light');
+  function tileUrl(dark) {
+    if (KEY) return `https://maps.geoapify.com/v1/tile/${dark ? 'dark-matter' : 'osm-liberty'}/{z}/{x}/{y}.png?apiKey=${enc(KEY)}`;
+    return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  }
+  function syncTiles() {
+    if (!map || !window.L) return;
+    const mode = isDarkMap() ? 'dark' : 'light';
+    if (tileTheme === mode && tiles) return;
+    tileTheme = mode;
+    if (tiles) tiles.remove();
+    tiles = window.L.tileLayer(tileUrl(mode === 'dark'), { maxZoom: 19 }).addTo(map);
+  }
   function load() {
     if (window.L) return Promise.resolve();
     return loading || (loading = new Promise((ok, no) => {
@@ -165,19 +156,21 @@
     }));
   }
   const ICON = {
-    pickup: ['<i></i>', 22, 22, 11, 11], drop: ['<i></i>', 22, 22, 11, 11], me: ['<i></i>', 20, 20, 10, 10],
-    rider: ['<svg viewBox="0 0 24 24"><path d="M5 19a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm14 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM5 15.5 9 10h6l4 5.500M9 10l3 5.500h3M13.500 6.500H16l1.500 3.500"/></svg>', 40, 40, 20, 20]
+    pickup: ['<svg viewBox="0 0 36 44"><ellipse cx="18" cy="40" rx="8" ry="3" fill="rgba(0,0,0,.35)"/><path d="M18 2C10.3 2 4 8.3 4 16c0 9.5 14 23 14 23s14-13.5 14-23C32 8.3 25.7 2 18 2z" fill="#16A34A" stroke="#fff" stroke-width="2.5"/><circle cx="18" cy="16" r="5.5" fill="#fff"/></svg>', 34, 42, 17, 39],
+    drop: ['<svg viewBox="0 0 36 44"><ellipse cx="18" cy="40" rx="8" ry="3" fill="rgba(0,0,0,.35)"/><path d="M18 2C10.3 2 4 8.3 4 16c0 9.5 14 23 14 23s14-13.5 14-23C32 8.3 25.7 2 18 2z" fill="#DC2626" stroke="#fff" stroke-width="2.5"/><rect x="13" y="11" width="10" height="10" rx="2" fill="#fff"/></svg>', 34, 42, 17, 39],
+    me: ['<span class="me-pulse"></span><i></i>', 24, 24, 12, 12],
+    rider: ['<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" fill="#FFD400" stroke="#111214" stroke-width="2.5"/><path d="M14 27a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm16 0a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM14 23l4.5-6h6.5l4.5 6M18.5 17l3.5 6h3.5M23 13h3.5l2 4" fill="none" stroke="#111214" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>', 42, 42, 21, 21]
   };
   function icon(m) {
-    const d = ICON[m.type];
+    const d = ICON[m.type] || ICON.pickup;
     return window.L.divIcon({ className: `mk mk-${m.type}${m.dim ? ' dim' : ''}`, html: d[0] + (m.label ? `<b>${String(m.label).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)}</b>` : ''), iconSize: [d[1], d[2]], iconAnchor: [d[3], d[4]] });
   }
   function ensure(center) {
     return load().then(() => {
-      if (map) return;
+      if (map) { syncTiles(); return; }
       const L = window.L;
       map = L.map('map', { zoomControl: false, attributionControl: false }).setView([center.lat, center.lng], 14);
-      L.tileLayer(KEY ? `https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${enc(KEY)}` : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      syncTiles();
       L.control.attribution({ position: 'topright', prefix: false }).addAttribution(
         (KEY ? 'Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Geoapify</a> | © <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' : '') +
         '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>').addTo(map);
@@ -186,13 +179,13 @@
   }
 
   V.map = {
-    /* s = {center, markers:[{id,type,lat,lng,label}], path, fitKey, fit:[[lat,lng]], zoom, bottom, onMove} */
     async show(s) {
       latest = s;
       const box = document.getElementById('maperr');
       try { await ensure(s.center); } catch (e) { box.hidden = false; return; }
       if (latest !== s) return;
       box.hidden = true;
+      syncTiles();
       const L = window.L;
       onMove = null;
       map.invalidateSize();
@@ -207,8 +200,9 @@
       });
       if (line) { line.remove(); casing.remove(); line = casing = null; }
       if (s.path && s.path.length > 1) {
-        casing = L.polyline(s.path, { color: '#111214', weight: 8, opacity: .95 }).addTo(map);
-        line = L.polyline(s.path, { color: '#FFD400', weight: 4, opacity: 1 }).addTo(map);
+        const dark = isDarkMap();
+        casing = L.polyline(s.path, { color: dark ? '#000000' : '#111214', weight: 9, opacity: .9 }).addTo(map);
+        line = L.polyline(s.path, { color: '#FFD400', weight: 4.5, opacity: 1 }).addTo(map);
       }
       const fresh = s.fitKey !== fitKey;
       if (fresh) {
@@ -222,11 +216,12 @@
         }
       }
       onMove = s.onMove || null;
-      if (fresh && onMove) onMove(V.map.center()); // প্রথমবারের পিনের নাম
+      if (fresh && onMove) onMove(V.map.center());
     },
     recenter(p, zoom) { if (map) map.setView([p.lat, p.lng], zoom || 17, { animate: false }); },
     center() { if (!map) return null; const c = map.getCenter(); return { lat: c.lat, lng: c.lng }; },
-    refit() { fitKey = null; }
+    refit() { fitKey = null; },
+    syncTheme: syncTiles
   };
 
   V.locate = () => new Promise((ok, no) => {
