@@ -1,4 +1,4 @@
-/* ম্যাপ: Leaflet + (Geoapify অথবা পরীক্ষামূলক OSM / Photon / OSRM) */
+/* ম্যাপ: Leaflet + (Geoapify অথবা পরীক্ষামূলক OSM / Photon / OSRM) + India Post DIGIPIN */
 (function () {
   'use strict';
   const V = window.V = window.V || {};
@@ -53,49 +53,10 @@
       const nMinLon = minLon + c * lonDiv;
       minLon = nMinLon; maxLon = nMinLon + lonDiv;
     }
-    return { lat: Number(((minLat + maxLat) / 2).toFixed(6)), lng: Number(((minLon + maxLon) / 2).toFixed(6)), kind: 'digipin', code: `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}` };
-  };
-  V.parseLocInput = (raw) => {
-    const s = String(raw || '').trim();
-    if (!s) return null;
-    const cm = s.match(/(-?\d{1,2}\.\d{2,})\s*°?\s*[NSns]?\s*[,\s]\s*(-?\d{1,3}\.\d{2,})\s*°?\s*[EWew]?/);
-    if (cm) {
-      const lat = Number(cm[1]), lng = Number(cm[2]);
-      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng, kind: 'coords' };
-    }
-    const dp = V.decodeDigipin(s);
-    if (dp) return dp;
-    const dm = s.toUpperCase().match(/\b([2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{4})\b/);
-    if (dm) return V.decodeDigipin(dm[1]);
-    return null;
-  };
-
-  V.geo = {
-    trial: !KEY,
-    /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */
-    async search(q, area) {
-      const { lat, lng, radius } = area;
-      // 1. Direct coordinates, Google Maps link, or India Post DIGIPIN
-      const parsed = V.parseLocInput(q);
-      if (parsed) {
-        const { lat: plat, lng: plng } = parsed;
-        try {
-          const p = await this.reverse(plat, plng);
-          if (parsed.kind === 'digipin') p.sub = `DIGIPIN ${parsed.code}` + (p.sub ? ' · ' + p.sub : '');
+    return { lat: Number(((minLat + maxLat) / 2).toFixed(6)), lng: Number(((minLon + maxLon) / 2).toFixed(6)), kind: 'digipin', code: `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}` }; }; V.parseLocInput = (raw) => { const s = String(raw \vert{}\vert{} '').trim(); if (!s) return null; const cm = s.match(/(-?\d{1,2}\.\d{2,})\s*°?\s*[NSns]?\s*[,\s]\s*(-?\d{1,3}\.\d{2,})\s*°?\s*[EWew]?/); if (cm) { const lat = Number(cm[1]), lng = Number(cm[2]); if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng, kind: 'coords' }; } const dp = V.decodeDigipin(s); if (dp) return dp; const dm = s.toUpperCase().match(/\b([2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{3}[-\s]?[2-9CFJKLMPT]{4})\b/); if (dm) return V.decodeDigipin(dm[1]); return null; };  V.geo = { trial: !KEY, /* নাম দিয়ে জায়গা খোঁজা, সার্ভিস এলাকার মধ্যে */ async search(q, area) { const { lat, lng, radius } = area; // 1. Direct coordinates, Google Maps link, or India Post DIGIPIN const parsed = V.parseLocInput(q); if (parsed) { const { lat: plat, lng: plng } = parsed; try { const p = await this.reverse(plat, plng); if (parsed.kind === 'digipin') p.sub = `DIGIPIN ${parsed.code}` + (p.sub ? ' · ' + p.sub : '');
           return [p];
         } catch (e) {
-          return [{ name: parsed.kind === 'digipin' ? `DIGIPIN ${parsed.code}` : 'ম্যাপে বাছা জায়গা', sub: `${plat.toFixed(5)}, ${plng.toFixed(5)}`, lat: plat, lng: plng }];
-        }
-      }
-      const dy = radius / 111, dx = radius / (111 * Math.cos(lat * Math.PI / 180));
-      const bbox = `${(lng - dx).toFixed(4)},${(lat - dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat + dy).toFixed(4)}`;
-      const viewbox = `${(lng - dx).toFixed(4)},${(lat + dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat - dy).toFixed(4)}`;
-      const out = [];
-      const addUniq = list => list.forEach(p => { if (p && typeof p.lat === 'number' && !out.some(x => V.straightKm(x, p) < 0.08)) out.push(p); });
-      // 2. Primary: Geoapify (if key present)
-      if (KEY) {
-        try {
-          const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
+          return [{ name: parsed.kind === 'digipin' ? `DIGIPIN ${parsed.code}` : 'ম্যাপে বাছা জায়গা', sub: `${plat.toFixed(5)}, ${plng.toFixed(5)}`, lat: plat, lng: plng }]; } } const dy = radius / 111, dx = radius / (111 * Math.cos(lat * Math.PI / 180)); const bbox = `${(lng - dx).toFixed(4)},${(lat - dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat + dy).toFixed(4)}`; const viewbox = `${(lng - dx).toFixed(4)},${(lat + dy).toFixed(4)},${(lng + dx).toFixed(4)},${(lat - dy).toFixed(4)}`; const out = []; const addUniq = list => list.forEach(p => { if (p && typeof p.lat === 'number' && !out.some(x => V.straightKm(x, p) < 0.08)) out.push(p); }); // 2. Primary: Geoapify (if key present) if (KEY) { try { const j = await getJSON(`https://api.geoapify.com/v1/geocode/autocomplete?text=${enc(q)}&filter=circle:${lng},${lat},${Math.round(radius * 1000)}&bias=proximity:${lng},${lat}&limit=8&format=json&apiKey=${enc(KEY)}`);
           addUniq((j.results || []).map(gaPlace));
         } catch (e) {}
       }
@@ -117,20 +78,7 @@
     async reverse(lat, lng) {
       let p;
       if (KEY) {
-        const j = await getJSON(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&format=json&apiKey=${enc(KEY)}`);
-        p = j.results && j.results[0] && gaPlace(j.results[0]);
-      } else {
-        const j = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
-        p = j.features && j.features[0] && phPlace(j.features[0]);
-      }
-      // নাম কাছের জায়গার, কিন্তু অবস্থান ঠিক যেখানে pin
-      return { name: p ? p.name : 'ম্যাপে বাছা জায়গা', sub: p ? p.sub : `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
-    },
-    /* রাস্তা ধরে দূরত্ব */
-    async route(a, b) {
-      let meters, secs, path;
-      if (KEY) {
-        const j = await getJSON(`https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}|${b.lat},${b.lng}&mode=motorcycle&apiKey=${enc(KEY)}`);
+        const j = await getJSON(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&format=json&apiKey=${enc(KEY)}`); p = j.results && j.results[0] && gaPlace(j.results[0]); } else { const j = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`); p = j.features && j.features[0] && phPlace(j.features[0]); } return { name: p ? p.name : 'ম্যাপে বাছা জায়গা', sub: p ? p.sub : `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng }; }, /* রাস্তা ধরে দূরত্ব */ async route(a, b) { let meters, secs, path; if (KEY) { const j = await getJSON(`https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}\vert{}${b.lat},${b.lng}&mode=motorcycle&apiKey=${enc(KEY)}`);
         const f = j.features && j.features[0];
         if (!f) throw new Error('no_route');
         meters = f.properties.distance; secs = f.properties.time;
@@ -170,14 +118,7 @@
   };
   function icon(m) {
     const d = ICON[m.type];
-    return window.L.divIcon({ className: `mk mk-${m.type}${m.dim ? ' dim' : ''}`, html: d[0] + (m.label ? `<b>${String(m.label).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)}</b>` : ''), iconSize: [d[1], d[2]], iconAnchor: [d[3], d[4]] });
-  }
-  function ensure(center) {
-    return load().then(() => {
-      if (map) return;
-      const L = window.L;
-      map = L.map('map', { zoomControl: false, attributionControl: false }).setView([center.lat, center.lng], 14);
-      L.tileLayer(KEY ? `https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${enc(KEY)}` : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+    return window.L.divIcon({ className: `mk mk-${m.type}${m.dim ? ' dim' : ''}`, html: d[0] + (m.label ? `<b>${String(m.label).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)}</b>` : ''), iconSize: [d[1], d[2]], iconAnchor: [d[3], d[4]] }); } function ensure(center) { return load().then(() => { if (map) return; const L = window.L; map = L.map('map', { zoomControl: false, attributionControl: false }).setView([center.lat, center.lng], 14); L.tileLayer(KEY ? `https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${enc(KEY)}` : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
       L.control.attribution({ position: 'topright', prefix: false }).addAttribution(
         (KEY ? 'Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Geoapify</a> | © <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' : '') +
         '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>').addTo(map);
@@ -186,7 +127,6 @@
   }
 
   V.map = {
-    /* s = {center, markers:[{id,type,lat,lng,label}], path, fitKey, fit:[[lat,lng]], zoom, bottom, onMove} */
     async show(s) {
       latest = s;
       const box = document.getElementById('maperr');
@@ -207,8 +147,8 @@
       });
       if (line) { line.remove(); casing.remove(); line = casing = null; }
       if (s.path && s.path.length > 1) {
-        casing = L.polyline(s.path, { color: '#111214', weight: 8, opacity: .95 }).addTo(map);
-        line = L.polyline(s.path, { color: '#FFD400', weight: 4, opacity: 1 }).addTo(map);
+        casing = L.polyline(s.path, { color: '#0B0F17', weight: 9, opacity: .9 }).addTo(map);
+        line = L.polyline(s.path, { color: '#22D3EE', weight: 4, opacity: 1 }).addTo(map);
       }
       const fresh = s.fitKey !== fitKey;
       if (fresh) {
@@ -222,7 +162,7 @@
         }
       }
       onMove = s.onMove || null;
-      if (fresh && onMove) onMove(V.map.center()); // প্রথমবারের পিনের নাম
+      if (fresh && onMove) onMove(V.map.center());
     },
     recenter(p, zoom) { if (map) map.setView([p.lat, p.lng], zoom || 17, { animate: false }); },
     center() { if (!map) return null; const c = map.getCenter(); return { lat: c.lat, lng: c.lng }; },
