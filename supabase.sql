@@ -1014,3 +1014,318 @@ grant execute on function public.admin_save_ref_settings(boolean,int) to anon, a
 grant execute on function public.create_ticket(text,text,text,text,text,text) to anon, authenticated;
 grant execute on function public.my_tickets(text,text) to anon, authenticated;
 grant execute on function public.admin_reply_ticket(uuid,text,text) to anon, authenticated;
+
+-- ===== v28: Extended User Profiles, Photos, Rider KYC Approval Workflow & Midnight Reset Fix =====
+alter table public.customers add column if not exists email text;
+alter table public.customers add column if not exists dob text;
+alter table public.customers add column if not exists address text;
+alter table public.customers add column if not exists emergency_contact text;
+alter table public.customers add column if not exists photo_url text;
+alter table public.customers add column if not exists rev bigint not null default 0;
+drop trigger if exists customers_rev on public.customers;
+create trigger customers_rev before insert or update on public.customers for each row execute function public.bump_rev();
+
+alter table public.riders add column if not exists email text;
+alter table public.riders add column if not exists dob text;
+alter table public.riders add column if not exists address text;
+alter table public.riders add column if not exists emergency_contact text;
+alter table public.riders add column if not exists photo_url text;
+alter table public.riders add column if not exists pending_profile jsonb;
+alter table public.riders add column if not exists pending_profile_at timestamptz;
+alter table public.riders add column if not exists pending_reject_reason text;
+
+drop function if exists public.customer_register(text,text,text);
+create or replace function public.customer_register(
+  p_name text, p_phone text, p_password text,
+  p_email text default null, p_dob text default null, p_address text default null, p_emergency text default null
+) returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare nm text := trim(coalesce(p_name,'')); ph text := trim(coalesce(p_phone,'')); pw text := coalesce(p_password,'');
+  em text := nullif(trim(coalesce(p_email,'')),''); db text := nullif(trim(coalesce(p_dob,'')),'');
+  ad text := nullif(trim(coalesce(p_address,'')),''); ec text := nullif(trim(coalesce(p_emergency,'')),'');
+  tok uuid := gen_random_uuid();
+begin
+  if length(nm) < 2 or length(nm) > 60 then raise exception 'bad_name'; end if;
+  if ph !~ '^[6-9][0-9]{9}$' then raise exception 'bad_phone'; end if;
+  if length(pw) < 8 or length(pw) > 72 or pw !~ '[A-Za-z]' or pw !~ '[0-9]' then raise exception 'weak_pass'; end if;
+  if ec is not null and ec !~ '^[0-9+ -]{7,16}$' then raise exception 'bad_phone'; end if;
+  if exists(select 1 from customers where phone = ph) then raise exception 'customer_exists'; end if;
+  insert into customers(phone, name, password_hash, session_token, email, dob, address, emergency_contact)
+  values (ph, nm, crypt(pw, gen_salt('bf', 10)), tok, left(em, 120), left(db, 20), left(ad, 250), left(ec, 20));
+  return json_build_object('name', nm, 'phone', ph, 'token', tok, 'email', em, 'dob', db, 'address', ad, 'emergency_contact', ec, 'photo_url', null);
+end $$;
+
+create or replace function public.customer_login(p_phone text, p_password text) returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare c customers; ph text := trim(coalesce(p_phone,'')); pw text := coalesce(p_password,''); tok uuid; tries int;
+begin
+  select * into c from customers where phone = ph for update;
+  if c.phone is null or c.password_hash is null then return json_build_object('ok', false, 'error', 'bad_login'); end if;
+  if c.locked_until is not null and c.locked_until > now() then return json_build_object('ok', false, 'error', 'account_locked'); end if;
+  if c.password_hash <> crypt(pw, c.password_hash) then
+    tries := coalesce(c.failed_attempts, 0) + 1;
+    if tries >= 5 then
+      update customers set failed_attempts = 0, locked_until = now() + interval '15 minutes' where phone = ph;
+      return json_build_object('ok', false, 'error', 'account_locked');
+    else
+      update customers set failed_attempts = tries where phone = ph;
+      return json_build_object('ok', false, 'error', 'bad_login');
+    end if;
+  end if;
+  tok := gen_random_uuid();
+  update customers set failed_attempts = 0, locked_until = null, session_token = tok where phone = ph;
+  return json_build_object('ok', true, 'name', c.name, 'phone', c.phone, 'token', tok,
+    'email', c.email, 'dob', c.dob, 'address', c.address, 'emergency_contact', c.emergency_contact, 'photo_url', c.photo_url);
+end $$;
+
+create or replace function public.customer_profile(p_phone text, p_token uuid) returns json language sql stable security definer
+set search_path = public as $$
+  select json_build_object('name', c.name, 'phone', c.phone, 'email', c.email, 'dob', c.dob,
+    'address', c.address, 'emergency_contact', c.emergency_contact, 'photo_url', c.photo_url)
+  from customers c where c.phone = trim(coalesce(p_phone,'')) and c.session_token = p_token $$;
+
+create or replace function public.customer_update_profile(
+  p_phone text, p_token uuid, p_name text,
+  p_email text default null, p_dob text default null, p_address text default null,
+  p_emergency text default null, p_photo text default null
+) returns json language plpgsql security definer
+set search_path = public as $$
+declare c customers; nm text := trim(coalesce(p_name,'')); ph text := trim(coalesce(p_phone,''));
+  em text := nullif(trim(coalesce(p_email,'')),''); db text := nullif(trim(coalesce(p_dob,'')),'');
+  ad text := nullif(trim(coalesce(p_address,'')),''); ec text := nullif(trim(coalesce(p_emergency,'')),'');
+  pic text := nullif(trim(coalesce(p_photo,'')),'');
+begin
+  select * into c from customers where phone = ph and session_token = p_token for update;
+  if c.phone is null then raise exception 'bad_login'; end if;
+  if length(nm) < 2 or length(nm) > 60 then raise exception 'bad_name'; end if;
+  if ec is not null and ec !~ '^[0-9+ -]{7,16}$' then raise exception 'bad_phone'; end if;
+  if pic is not null and (length(pic) > 220000 or pic !~ '^data:image/(jpeg|jpg|png|webp);base64,') then raise exception 'bad_settings'; end if;
+  update customers set
+    name = nm,
+    email = left(em, 120),
+    dob = left(db, 20),
+    address = left(ad, 250),
+    emergency_contact = left(ec, 20),
+    photo_url = case when p_photo is null then photo_url else pic end
+  where phone = ph returning * into c;
+  return json_build_object('name', c.name, 'phone', c.phone, 'token', c.session_token,
+    'email', c.email, 'dob', c.dob, 'address', c.address, 'emergency_contact', c.emergency_contact, 'photo_url', c.photo_url);
+end $$;
+
+drop function if exists public.rider_register(text,text,text);
+create or replace function public.rider_register(
+  p_name text, p_phone text, p_vehicle text,
+  p_email text default null, p_dob text default null, p_address text default null, p_emergency text default null
+) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare em text := nullif(trim(coalesce(p_email,'')),''); db text := nullif(trim(coalesce(p_dob,'')),'');
+  ad text := nullif(trim(coalesce(p_address,'')),''); ec text := nullif(trim(coalesce(p_emergency,'')),'');
+begin
+  if auth.uid() is null then raise exception 'login_needed'; end if;
+  if length(trim(coalesce(p_name,''))) not between 2 and 60 then raise exception 'bad_name'; end if;
+  if coalesce(p_phone,'') !~ '^[6-9][0-9]{9}$' then raise exception 'bad_phone'; end if;
+  if length(trim(coalesce(p_vehicle,''))) not between 4 and 20 then raise exception 'bad_vehicle'; end if;
+  if ec is not null and ec !~ '^[0-9+ -]{7,16}$' then raise exception 'bad_phone'; end if;
+  if exists(select 1 from riders where phone=p_phone and id <> auth.uid()) then raise exception 'phone_used'; end if;
+  insert into riders(id, name, phone, vehicle_no, email, dob, address, emergency_contact)
+  values (auth.uid(), trim(p_name), p_phone, upper(trim(p_vehicle)), left(em, 120), left(db, 20), left(ad, 250), left(ec, 20))
+  on conflict (id) do nothing;
+  return true;
+end $$;
+
+create or replace function public.rider_request_profile_update(
+  p_name text default null, p_vehicle text default null, p_upi text default null, p_bike text default null,
+  p_dl text default null, p_email text default null, p_dob text default null,
+  p_address text default null, p_emergency text default null, p_photo text default null
+) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare nm text := nullif(trim(coalesce(p_name,'')),''); veh text := nullif(upper(trim(coalesce(p_vehicle,''))),'');
+  ec text := nullif(trim(coalesce(p_emergency,'')),''); pic text := nullif(trim(coalesce(p_photo,'')),'');
+  req jsonb;
+begin
+  if auth.uid() is null then raise exception 'login_needed'; end if;
+  if nm is not null and (length(nm) < 2 or length(nm) > 60) then raise exception 'bad_name'; end if;
+  if veh is not null and (length(veh) < 4 or length(veh) > 20) then raise exception 'bad_vehicle'; end if;
+  if ec is not null and ec !~ '^[0-9+ -]{7,16}$' then raise exception 'bad_phone'; end if;
+  if pic is not null and (length(pic) > 220000 or pic !~ '^data:image/(jpeg|jpg|png|webp);base64,') then raise exception 'bad_settings'; end if;
+  req := jsonb_build_object(
+    'name', nm,
+    'vehicle_no', veh,
+    'upi_id', nullif(trim(coalesce(p_upi,'')),''),
+    'bike_model', left(nullif(trim(coalesce(p_bike,'')),''), 60),
+    'dl_no', left(nullif(upper(trim(coalesce(p_dl,''))),''), 30),
+    'email', left(nullif(trim(coalesce(p_email,'')),''), 120),
+    'dob', left(nullif(trim(coalesce(p_dob,'')),''), 20),
+    'address', left(nullif(trim(coalesce(p_address,'')),''), 250),
+    'emergency_contact', left(ec, 20)
+  );
+  if p_photo is not null then
+    req := req || jsonb_build_object('photo_url', pic);
+  end if;
+  update riders set
+    pending_profile = req,
+    pending_profile_at = now(),
+    pending_reject_reason = null
+  where id = auth.uid();
+  return found;
+end $$;
+
+create or replace function public.admin_review_rider_profile(
+  p_rider uuid, p_approve boolean, p_reason text default null
+) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare r riders; req jsonb;
+begin perform need_admin();
+  select * into r from riders where id = p_rider for update;
+  if r.id is null or r.pending_profile is null then return false; end if;
+  req := r.pending_profile;
+  if coalesce(p_approve, false) then
+    update riders set
+      name = coalesce(nullif(trim(req->>'name'),''), name),
+      vehicle_no = coalesce(nullif(upper(trim(req->>'vehicle_no')),''), vehicle_no),
+      upi_id = case when req ? 'upi_id' then nullif(trim(coalesce(req->>'upi_id','')),'') else upi_id end,
+      bike_model = case when req ? 'bike_model' then nullif(trim(coalesce(req->>'bike_model','')),'') else bike_model end,
+      dl_no = case when req ? 'dl_no' then nullif(upper(trim(coalesce(req->>'dl_no',''))),'') else dl_no end,
+      email = case when req ? 'email' then nullif(trim(coalesce(req->>'email','')),'') else email end,
+      dob = case when req ? 'dob' then nullif(trim(coalesce(req->>'dob','')),'') else dob end,
+      address = case when req ? 'address' then nullif(trim(coalesce(req->>'address','')),'') else address end,
+      emergency_contact = case when req ? 'emergency_contact' then nullif(trim(coalesce(req->>'emergency_contact','')),'') else emergency_contact end,
+      photo_url = case when req ? 'photo_url' then nullif(trim(coalesce(req->>'photo_url','')),'') else photo_url end,
+      pending_profile = null,
+      pending_profile_at = null,
+      pending_reject_reason = null
+    where id = p_rider;
+  else
+    update riders set
+      pending_profile = null,
+      pending_profile_at = null,
+      pending_reject_reason = coalesce(nullif(trim(coalesce(p_reason,'')),''), 'অ্যাডমিন অনুমোদন করেননি')
+    where id = p_rider;
+  end if;
+  return true;
+end $$;
+
+-- Midnight reset fix (Asia/Kolkata) in rider_set_online & rider_home
+create or replace function public.rider_set_online(p_on boolean) returns boolean language plpgsql security definer
+set search_path = public as $$
+declare me riders; add_m int := 0;
+  today_d date := (now() at time zone 'Asia/Kolkata')::date;
+  day_start timestamptz := date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata';
+begin
+  if not rider_ok() then raise exception 'not_approved'; end if;
+  select * into me from riders where id = auth.uid() for update;
+  if me.online and not p_on and me.online_since is not null then
+    add_m := greatest(0, floor(extract(epoch from (now() - greatest(me.online_since, day_start))) / 60)::int);
+  end if;
+  update riders set
+    online = p_on,
+    online_since = case when p_on then case when me.online and me.online_day = today_d then coalesce(me.online_since, now()) else now() end else null end,
+    online_day = today_d,
+    online_mins_today = least(1440, case when me.online_day = today_d then coalesce(me.online_mins_today, 0) + add_m else add_m end)
+  where id = auth.uid();
+  if not p_on and not exists(select 1 from bookings where rider_id=auth.uid() and status in ('accepted','started')) then
+    delete from rider_locations where rider_id=auth.uid(); end if;
+  return true;
+end $$;
+
+create or replace function public.track_booking(p_id uuid, p_token uuid) returns json language sql stable security definer
+set search_path = public as $$
+  select json_build_object('id',b.id,'code',b.code,'status',b.status,'pickup',b.pickup,'drop_loc',b.drop_loc,
+    'pickup_lat',b.pickup_lat,'pickup_lng',b.pickup_lng,'drop_lat',b.drop_lat,'drop_lng',b.drop_lng,'minutes',b.minutes,
+    'km',b.km,'fare',b.fare,'scheduled_at',b.scheduled_at,'created_at',b.created_at,'rating',b.rating,'pay_mode',b.pay_mode,
+    'pay_pref',b.pay_pref,'arrived_at',b.arrived_at,
+    'otp', case when b.status in ('new','forwarded','accepted') then s.otp end,
+    'rider', case when r.id is not null and b.status in ('accepted','started','completed')
+       then json_build_object('name',r.name,'phone', case when b.status <> 'completed' then r.phone end,'vehicle_no',r.vehicle_no,
+         'bike_model',r.bike_model,'verified',r.verified,'photo_url',r.photo_url,
+         'lat', case when b.status <> 'completed' then l.lat end, 'lng', case when b.status <> 'completed' then l.lng end,
+         'loc_at', case when b.status <> 'completed' then l.at end) end)
+  from bookings b join booking_secrets s on s.booking_id = b.id left join riders r on r.id = b.rider_id
+    left join rider_locations l on l.rider_id = r.id
+  where b.id = p_id and s.token = p_token $$;
+
+create or replace function public.rider_home() returns json language plpgsql stable security definer
+set search_path = public as $$
+declare me riders; s settings; tot_comm int; paid_comm int; skips_cnt int; acc_cnt int; mins_t int;
+  today_d date := (now() at time zone 'Asia/Kolkata')::date;
+  day_start timestamptz := date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata';
+begin
+  select * into me from riders where id = auth.uid();
+  if me.id is null then return null; end if;
+  select * into s from settings where id=1;
+  select coalesce(sum(commission),0)::int into tot_comm from bookings where rider_id=me.id and status='completed';
+  select coalesce(sum(amount),0)::int into paid_comm from commission_payments where rider_id=me.id;
+  select count(*)::int into skips_cnt from booking_skips where rider_id=me.id;
+  select count(*)::int into acc_cnt from bookings where rider_id=me.id and status in ('accepted','started','completed');
+  mins_t := least(1440,
+    (case when me.online_day = today_d then coalesce(me.online_mins_today, 0) else 0 end)
+    + (case when me.online and me.online_since is not null
+        then greatest(0, floor(extract(epoch from (now() - greatest(me.online_since, day_start))) / 60)::int)
+        else 0 end));
+  return json_build_object(
+    'me', row_to_json(me),
+    'admin_phone', s.phone,
+    'target', json_build_object('free_wait', coalesce(s.free_wait_mins,5)),
+    'targets', coalesce((select json_agg(t order by t.created_at desc) from rider_targets t where t.active), '[]'::json),
+    'wallet', json_build_object('total', tot_comm, 'paid', paid_comm, 'due', greatest(0, tot_comm - paid_comm),
+      'payments', coalesce((select json_agg(x order by x.created_at desc) from (select id, amount, note, created_at from commission_payments where rider_id=me.id order by created_at desc limit 20) x), '[]'::json)),
+    'stats', json_build_object('accepted', acc_cnt, 'skipped', skips_cnt, 'online_mins', mins_t),
+    'leaderboard', coalesce((select json_agg(x) from (
+      select r.name, count(b.id)::int as rides, round(coalesce(avg(b.rating),0)::numeric, 1) as rating, (r.id = me.id) as is_me
+      from riders r join bookings b on b.rider_id = r.id and b.status='completed' and b.completed_at > now() - interval '7 days'
+      where r.approved and not r.blocked
+      group by r.id, r.name order by rides desc, rating desc limit 5) x), '[]'::json),
+    'offers', coalesce((select json_agg(x order by x.created_at) from (
+        select id, code, customer_name, phone, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, scheduled_at, note, created_at, (offered_to = me.id) is true as direct
+        from bookings b where me.approved and not me.blocked and me.online and b.status='forwarded'
+          and (b.offered_to is null or b.offered_to = me.id)
+          and not exists(select 1 from booking_skips k where k.booking_id=b.id and k.rider_id=me.id)) x), '[]'::json),
+    'active', coalesce((select json_agg(x order by x.started_at nulls last, x.scheduled_at nulls first) from (
+        select id, code, status, customer_name, phone, pickup, pickup_lat, pickup_lng, drop_loc, drop_lat, drop_lng, km, minutes, fare, pay_pref, arrived_at, scheduled_at, started_at, note
+        from bookings where me.approved and not me.blocked and rider_id=me.id and status in ('accepted','started')) x), '[]'::json),
+    'history', coalesce((select json_agg(x order by x.completed_at desc) from (
+        select code, pickup, drop_loc, km, fare, commission, pay_mode, rating, completed_at
+        from bookings where rider_id=me.id and status='completed' and completed_at > now() - interval '31 days'
+        order by completed_at desc limit 500) x), '[]'::json));
+end $$;
+
+create or replace function public.admin_version() returns text language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return (select count(*)||':'||coalesce(sum(rev),0) from bookings) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from riders)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from customers) || '|' || (select count(*)||':'||coalesce(sum(rev),0) from campaigns)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from rider_targets)
+    || '|' || (select count(*)||':'||coalesce(sum(rev),0) from support_tickets);
+end $$;
+
+create or replace function public.admin_data() returns json language plpgsql stable security definer
+set search_path = public as $$
+begin perform need_admin();
+  return json_build_object(
+    'settings', get_settings(),
+    'customers', coalesce((select json_agg(json_build_object(
+      'phone',c.phone,'name',c.name,'email',c.email,'dob',c.dob,'address',c.address,
+      'emergency_contact',c.emergency_contact,'photo_url',c.photo_url,
+      'created_at',c.created_at,'locked_until',c.locked_until,'failed_attempts',c.failed_attempts
+    ) order by c.created_at desc) from customers c), '[]'::json),
+    'campaigns', coalesce((select json_agg(c order by c.created_at desc) from campaigns c), '[]'::json),
+    'targets', coalesce((select json_agg(t order by t.created_at desc) from rider_targets t), '[]'::json),
+    'tickets', coalesce((select json_agg(t order by t.created_at desc) from (select * from support_tickets order by created_at desc limit 200) t), '[]'::json),
+    'commission_payments', coalesce((select json_agg(p order by p.created_at desc) from (select * from commission_payments order by created_at desc limit 500) p), '[]'::json),
+    'riders', coalesce((select json_agg(x order by x.created_at) from (
+      select r.*, coalesce(r.email, u.email) as login_email
+      from riders r left join auth.users u on u.id = r.id
+    ) x), '[]'::json),
+    'bookings', coalesce((select json_agg(x order by x.created_at desc) from (
+        select b.*, s.otp, (select count(*) from booking_skips k where k.booking_id = b.id) as skips
+        from bookings b join booking_secrets s on s.booking_id = b.id
+        where b.status in ('new','forwarded','accepted','started') or b.created_at > now() - interval '31 days'
+        order by b.created_at desc limit 1000) x), '[]'::json));
+end $$;
+
+grant execute on function public.customer_register(text,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.customer_profile(text,uuid) to anon, authenticated;
+grant execute on function public.customer_update_profile(text,uuid,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.rider_register(text,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.rider_request_profile_update(text,text,text,text,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.admin_review_rider_profile(uuid,boolean,text) to anon, authenticated;

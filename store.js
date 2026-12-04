@@ -109,14 +109,33 @@
       get_settings: s => s.settings,
       customer_register(s, a) {
         const name = String(a.p_name || '').trim(), phone = String(a.p_phone || '').trim(), pw = String(a.p_password || '');
+        const email = String(a.p_email || '').trim() || null, dob = String(a.p_dob || '').trim() || null;
+        const address = String(a.p_address || '').trim() || null, emergency_contact = String(a.p_emergency || '').trim() || null;
         if (name.length < 2 || name.length > 60) fail('bad_name');
         if (!/^[6-9]\d{9}$/.test(phone)) fail('bad_phone');
         if (pw.length < 8 || pw.length > 72 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) fail('weak_pass');
         s.customers = s.customers || [];
         if (s.customers.some(c => c.phone === phone)) fail('customer_exists');
         const tok = uid();
-        s.customers.push({ name, phone, password: pw, failed: 0, locked_until: 0, token: tok, created_at: now() });
-        return { name, phone, token: tok };
+        s.customers.push({ name, phone, email, dob, address, emergency_contact, photo_url: null, password: pw, failed: 0, locked_until: 0, token: tok, created_at: now() });
+        return { name, phone, token: tok, email, dob, address, emergency_contact, photo_url: null };
+      },
+      customer_profile(s, a) {
+        const c = (s.customers || []).find(x => x.phone === String(a.p_phone || '').trim() && x.token === a.p_token);
+        if (!c) return null;
+        return { name: c.name, phone: c.phone, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null };
+      },
+      customer_update_profile(s, a) {
+        const c = (s.customers || []).find(x => x.phone === String(a.p_phone || '').trim() && x.token === a.p_token);
+        if (!c) fail('bad_login');
+        const nm = String(a.p_name || '').trim(); if (nm.length < 2 || nm.length > 60) fail('bad_name');
+        c.name = nm;
+        c.email = String(a.p_email || '').trim() || null;
+        c.dob = String(a.p_dob || '').trim() || null;
+        c.address = String(a.p_address || '').trim() || null;
+        c.emergency_contact = String(a.p_emergency || '').trim() || null;
+        if (a.p_photo !== undefined && a.p_photo !== null) c.photo_url = String(a.p_photo || '').trim() || null;
+        return { name: c.name, phone: c.phone, token: c.token, email: c.email, dob: c.dob, address: c.address, emergency_contact: c.emergency_contact, photo_url: c.photo_url };
       },
       customer_login(s, a) {
         const phone = String(a.p_phone || '').trim(), pw = String(a.p_password || '');
@@ -129,7 +148,7 @@
           return { ok: false, error: 'bad_login' };
         }
         c.failed = 0; c.locked_until = 0; c.token = uid();
-        return { ok: true, name: c.name, phone: c.phone, token: c.token };
+        return { ok: true, name: c.name, phone: c.phone, token: c.token, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null };
       },
       customer_change_password(s, a) {
         const phone = String(a.p_phone || '').trim(), oldPw = String(a.p_old || ''), newPw = String(a.p_new || '');
@@ -161,7 +180,7 @@
         const r = s.riders.find(x => x.id === b.rider_id);
         const show = r && ['accepted', 'started', 'completed'].includes(b.status);
         return { ...b, token: undefined, otp: ['new', 'forwarded', 'accepted'].includes(b.status) ? b.otp : null,
-          rider: show ? Object.assign({ name: r.name, phone: b.status !== 'completed' ? r.phone : null, vehicle_no: r.vehicle_no, bike_model: r.bike_model || '', verified: !!r.verified },
+          rider: show ? Object.assign({ name: r.name, phone: b.status !== 'completed' ? r.phone : null, vehicle_no: r.vehicle_no, bike_model: r.bike_model || '', verified: !!r.verified, photo_url: r.photo_url || null },
             b.status !== 'completed' && s.locations[r.id] ? { lat: s.locations[r.id].lat, lng: s.locations[r.id].lng, loc_at: s.locations[r.id].at } : {}) : null };
       },
       customer_cancel(s, a) {
@@ -228,6 +247,37 @@
         r.dl_no = String(a.p_dl || '').trim().toUpperCase() || null;
         return true;
       },
+      rider_request_profile_update(s, a) {
+        const r = s.riders.find(x => x.id === session('rider')); if (!r) return false;
+        const req = {
+          name: String(a.p_name || '').trim() || null,
+          vehicle_no: String(a.p_vehicle || '').trim().toUpperCase() || null,
+          upi_id: String(a.p_upi || '').trim() || null,
+          bike_model: String(a.p_bike || '').trim() || null,
+          dl_no: String(a.p_dl || '').trim().toUpperCase() || null,
+          email: String(a.p_email || '').trim() || null,
+          dob: String(a.p_dob || '').trim() || null,
+          address: String(a.p_address || '').trim() || null,
+          emergency_contact: String(a.p_emergency || '').trim() || null
+        };
+        if (a.p_photo !== undefined && a.p_photo !== null) req.photo_url = String(a.p_photo || '').trim() || null;
+        r.pending_profile = req; r.pending_profile_at = now(); r.pending_reject_reason = null;
+        return true;
+      },
+      admin_review_rider_profile(s, a) {
+        const r = s.riders.find(x => x.id === a.p_rider); if (!r || !r.pending_profile) return false;
+        const req = r.pending_profile;
+        if (a.p_approve) {
+          if (req.name) r.name = req.name;
+          if (req.vehicle_no) r.vehicle_no = req.vehicle_no;
+          ['upi_id', 'bike_model', 'dl_no', 'email', 'dob', 'address', 'emergency_contact', 'photo_url'].forEach(k => { if (k in req) r[k] = req[k]; });
+          r.pending_profile = null; r.pending_profile_at = null; r.pending_reject_reason = null;
+        } else {
+          r.pending_profile = null; r.pending_profile_at = null;
+          r.pending_reject_reason = String(a.p_reason || '').trim() || 'অ্যাডমিন অনুমোদন করেননি';
+        }
+        return true;
+      },
       admin_verify_rider(s, a) {
         const r = s.riders.find(x => x.id === a.p_rider); if (!r) return false;
         r.verified = !!a.p_verified; return true;
@@ -266,7 +316,7 @@
         const t = (s.tickets || []).find(x => x.id === a.p_id); if (!t) return false;
         t.status = a.p_status; t.admin_reply = String(a.p_reply || '').trim() || null; t.replied_at = now(); return true;
       },
-      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
+      admin_data: s => ({ settings: s.settings, campaigns: s.campaigns || [], targets: s.targets || [], tickets: s.tickets || [], commission_payments: s.commission_payments || [], customers: (s.customers || []).map(c => ({ phone: c.phone, name: c.name, email: c.email || null, dob: c.dob || null, address: c.address || null, emergency_contact: c.emergency_contact || null, photo_url: c.photo_url || null, created_at: c.created_at, locked_until: c.locked_until ? new Date(c.locked_until).toISOString() : null, failed_attempts: c.failed || 0 })), riders: s.riders, bookings: s.bookings.map(b => ({ ...b, token: undefined, skips: b.skipped.length })) }),
       admin_user_history(s, a) {
         const list = a.p_kind === 'rider' ? s.bookings.filter(b => b.rider_id === a.p_key) : s.bookings.filter(b => b.phone === a.p_key);
         return list.map(b => { const r = s.riders.find(x => x.id === b.rider_id); return { ...b, token: undefined, otp: undefined, rider_name: r ? r.name : '' }; });
@@ -415,7 +465,7 @@
       if (!r || !r.approved || r.blocked) fail('not_approved');
       return r;
     }
-    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
+    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'customer_profile', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
     const QUIET = ['rider_ping', 'campaign_hit']; // admin-এর list বারবার refresh না করার জন্য
     return {
       mode: 'demo',

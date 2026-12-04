@@ -1,7 +1,7 @@
 /* কাস্টমার: ম্যাপ → পিকআপ/গন্তব্য → রাস্তার দূরত্ব → কনফার্ম → লাইভ ট্র্যাকিং */
 (function () {
   'use strict';
-  const V = window.V, { api, ls, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, mapPoint, chip, trip, header, toast, modal, confirmBox, render, refresh } = V;
+  const V = window.V, { api, ls, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, mapPoint, chip, trip, header, ava, compressImage, toast, modal, confirmBox, render, refresh } = V;
   const RIDES_KEY = 'vira_rides_' + api.mode;
   const read = (k, d) => { try { return JSON.parse(ls.get(k)) || d; } catch (e) { return d; } };
   const myRides = () => read(RIDES_KEY, []);
@@ -32,6 +32,12 @@
         <label>মোবাইল নম্বর<input id="c-phone" data-keep required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" autocomplete="tel-national" placeholder="১০ সংখ্যার মোবাইল নম্বর"></label>
         ${pwField('c-pass', reg ? 'শক্তিশালী পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)' : 'পাসওয়ার্ড', `required minlength="8" maxlength="72" autocomplete="${reg ? 'new-password' : 'current-password'}" placeholder="${reg ? 'অক্ষর ও সংখ্যা মিলিয়ে লিখুন' : 'আপনার পাসওয়ার্ড'}"`)}
         ${reg ? `<div id="pw-meter" class="pwmeter"><i><u></u></i><small>অক্ষর ও সংখ্যা মিলিয়ে কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন</small></div>${pwField('c-pass2', 'পাসওয়ার্ড আবার লিখুন', 'required minlength="8" maxlength="72" autocomplete="new-password" placeholder="একই পাসওয়ার্ড আবার লিখুন"')}` : ''}
+        ${reg ? `<details class="optbox"><summary>＋ অতিরিক্ত তথ্য (ঐচ্ছিক — পরে প্রোফাইল থেকেও দিতে পারবেন)</summary>
+          <label>ইমেল (ঐচ্ছিক)<input id="c-email" data-keep type="email" maxlength="120" autocomplete="email" placeholder="example@gmail.com"></label>
+          <label>জন্ম তারিখ (ঐচ্ছিক)<input id="c-dob" data-keep type="date"></label>
+          <label>ঠিকানা (ঐচ্ছিক)<input id="c-addr" data-keep maxlength="250" placeholder="গ্রাম / এলাকা, পোস্ট অফিস"></label>
+          <label>ইমার্জেন্সি কন্টাক্ট নম্বর (ঐচ্ছিক)<input id="c-emg" data-keep inputmode="numeric" maxlength="14" placeholder="পরিবারের মোবাইল নম্বর"></label>
+        </details>` : ''}
         <button class="btn big">${reg ? 'অ্যাকাউন্ট খুলুন' : 'লগইন করুন'}</button>
       </form>
       ${V.DEMO ? '<button type="button" class="btn ghost big pad" data-act="demo-cust">ডেমো কাস্টমার হিসেবে ঢুকুন</button>' : ''}
@@ -247,15 +253,23 @@
       P.place = p; set(p.name, p.sub && p.sub !== coords ? `${p.sub} · ${coords}` : coords, true);
     }, 600);
   }
-  V.openPin = (target) => {
-    const cur = target !== 'place' && T[target] || T.pickup || T.me || center();
-    T.pin = { target, start: { lat: cur.lat, lng: cur.lng }, id: Date.now(), place: null };
+  V.openPin = (target, init) => {
+    const cur = (init && init.lat != null && init.lng != null) ? init : (target !== 'place' && T[target] || T.pickup || T.me || center());
+    const coords = `${Number(cur.lat).toFixed(5)}, ${Number(cur.lng).toFixed(5)}`;
+    const editIdx = init && init.idx != null ? Number(init.idx) : null;
+    const editName = init && init.name ? String(init.name) : '';
+    T.pin = {
+      target, start: { lat: Number(cur.lat), lng: Number(cur.lng) }, id: Date.now(),
+      editIdx, editName,
+      place: editIdx != null ? { name: editName, sub: coords, lat: Number(cur.lat), lng: Number(cur.lng) } : null
+    };
     go('pin', target !== 'place' && route() === 'quote');
   };
   V.views.pin = () => {
     if (needCustAuth()) return viewCustomerAuth();
     const P = T.pin; if (!P) { setTimeout(() => go('book', true)); return null; }
-    const title = P.target === 'pickup' ? 'পিকআপ পয়েন্ট ঠিক করুন' : P.target === 'drop' ? 'গন্তব্য ঠিক করুন' : P.target === 'home' ? 'বাড়ির ঠিকানা সেট করুন' : P.target === 'work' ? 'অফিসের ঠিকানা সেট করুন' : 'নতুন জনপ্রিয় জায়গা';
+    const isEditPlace = P.target === 'place' && P.editIdx != null;
+    const title = P.target === 'pickup' ? 'পিকআপ পয়েন্ট ঠিক করুন' : P.target === 'drop' ? 'গন্তব্য ঠিক করুন' : P.target === 'home' ? 'বাড়ির ঠিকানা সেট করুন' : P.target === 'work' ? 'অফিসের ঠিকানা সেট করুন' : isEditPlace ? 'জনপ্রিয় জায়গা এডিট করুন' : 'নতুন জনপ্রিয় জায়গা';
     return {
       pin: P.target,
       map: { markers: [], fit: [[P.start.lat, P.start.lng]], fitKey: 'pin:' + P.id, zoom: 17, onMove: pinMoved },
@@ -264,8 +278,8 @@
         <section class="sheet"><h2>${title}</h2>
         <form data-form="pinjump" style="display:flex;gap:8px;margin-bottom:8px"><input id="pincoord" data-keep style="flex:1;margin:0;font-size:14px" placeholder="কোঅর্ডিনেট (22.071, 87.336) বা DIGIPIN" aria-label="কোঅর্ডিনেট বা DIGIPIN"><button class="btn" style="padding:10px 14px;white-space:nowrap">পিন করুন</button></form>
         <div class="addr"><b id="pinname">${esc(P.place ? P.place.name : 'জায়গার নাম খোঁজা হচ্ছে…')}</b><small id="pinsub">${esc(P.place ? P.place.sub : '')}</small></div>
-        ${P.target === 'place' ? '<input id="pinlabel" data-keep maxlength="60" placeholder="জায়গার নাম, যেমন: বেলদা হাসপাতাল" aria-label="জায়গার নাম">' : ''}
-        <button class="btn big" id="pinok" data-act="pinok" ${P.place ? '' : 'disabled'}>এই জায়গা কনফার্ম করুন</button></section>`
+        ${P.target === 'place' ? `<input id="pinlabel" data-keep maxlength="60" value="${esc(P.editName || '')}" placeholder="জায়গার নাম, যেমন: বেলদা হাসপাতাল" aria-label="জায়গার নাম">` : ''}
+        <button class="btn big" id="pinok" data-act="pinok" ${P.place ? '' : 'disabled'}>${isEditPlace ? 'আপডেট সেভ করুন' : 'এই জায়গা কনফার্ম করুন'}</button></section>`
     };
   };
 
@@ -314,13 +328,31 @@
   V.forms.clogin = async () => {
     const u = await api.rpc('customer', 'customer_login', { p_phone: val('c-phone'), p_password: document.getElementById('c-pass').value });
     if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login');
-    ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token })); toast('স্বাগতম, ' + u.name + '!'); V.enter.book(); render();
+    ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token, email: u.email || null, dob: u.dob || null, address: u.address || null, emergency_contact: u.emergency_contact || null, photo_url: u.photo_url || null }));
+    toast('স্বাগতম, ' + u.name + '!'); V.enter.book(); render();
   };
   V.forms.cregister = async () => {
     const pw = document.getElementById('c-pass').value, pw2 = document.getElementById('c-pass2').value;
     if (pw !== pw2) throw new Error('pass_mismatch');
-    const u = await api.rpc('customer', 'customer_register', { p_name: val('c-name'), p_phone: val('c-phone'), p_password: pw });
+    const u = await api.rpc('customer', 'customer_register', {
+      p_name: val('c-name'), p_phone: val('c-phone'), p_password: pw,
+      p_email: val('c-email') || null, p_dob: val('c-dob') || null,
+      p_address: val('c-addr') || null, p_emergency: val('c-emg') || null
+    });
     ls.set(CUST_KEY, JSON.stringify(u)); toast('অ্যাকাউন্ট তৈরি হয়েছে!'); V.enter.book(); render();
+  };
+  V.forms.cprofile = async () => {
+    const u = cust(); if (!u) return;
+    const args = {
+      p_phone: u.phone, p_token: u.token, p_name: val('cp-name'),
+      p_email: val('cp-email') || null, p_dob: val('cp-dob') || null,
+      p_address: val('cp-addr') || null, p_emergency: val('cp-emg') || null
+    };
+    if (T.custPhotoDraft !== undefined) args.p_photo = T.custPhotoDraft;
+    const out = await api.rpc('customer', 'customer_update_profile', args);
+    ls.set(CUST_KEY, JSON.stringify(out));
+    T.custPhotoDraft = undefined;
+    toast('প্রোফাইল আপডেট হয়েছে!'); render();
   };
   V.forms.chpass = async () => {
     const u = cust(); if (!u) return;
@@ -381,7 +413,7 @@
 
   function riderBox(b) {
     const r = b.rider; if (!r) return '';
-    return `<div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span class="plate">${esc(r.vehicle_no)}</span>${r.bike_model ? `<small>${esc(r.bike_model)}</small>` : ''}</div>
+    return `<div class="person">${ava(r.name, r.photo_url)}<div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span class="plate">${esc(r.vehicle_no)}</span>${r.bike_model ? `<small>${esc(r.bike_model)}</small>` : ''}</div>
       ${r.phone ? `<a class="round" href="${tel(r.phone)}" aria-label="রাইডারকে কল">${icon('phone')}</a><a class="round g" ${ext} href="${wa('', `আমি VIRA Ride-এ যাচ্ছি (${b.code})\nরাইডার: ${r.name}, ${r.vehicle_no}\n${b.pickup} → ${b.drop_loc}`)}" aria-label="যাত্রার তথ্য শেয়ার">${icon('go')}</a>` : ''}</div>`;
   }
   function headline(b) {
@@ -449,7 +481,18 @@
     const dlBtn = lang === 'en' ? 'Download VIRA Ride App' : lang === 'hi' ? 'VIRA Ride ऐप डाउनलोड करें' : 'VIRA Ride অ্যাপ ডাউনলোড করুন';
     return page('ভাষা ও সেটিংস', `<div class="card"><h2 style="margin-bottom:8px">থিম (Theme)</h2><div class="seg"><button type="button" data-act="set-theme" data-id="light" class="${th === 'light' ? 'on' : ''}">☀️ লাইট মোড</button><button type="button" data-act="set-theme" data-id="dark" class="${th === 'dark' ? 'on' : ''}">🌙 ডার্ক মোড</button></div></div><div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
       <div class="card"><h2 style="margin-bottom:8px">📲 ${dlH}</h2><p class="hint" style="margin-top:0">${dlSub}</p><a class="btn big" ${ext} href="https://viraride.vercel.app/">📲 ${dlBtn}</a></div>
-      ${u ? `<div class="card"><h2 style="margin-bottom:10px">অ্যাকাউন্ট</h2><div class="person" style="margin-bottom:10px"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div><button class="btn danger big" data-act="cust-logout">লগআউট</button></div>
+      ${u ? `<form class="card" data-form="cprofile"><h2 style="margin-bottom:10px">আমার প্রোফাইল</h2>
+        <div class="center">${ava(u.name, T.custPhotoDraft !== undefined ? T.custPhotoDraft : u.photo_url, 'lg')}
+          <label class="photo-pick">📷 প্রোফাইল ছবি আপলোড<input id="cp-photo" type="file" accept="image/*" hidden></label>
+        </div>
+        <label>পুরো নাম<input id="cp-name" data-keep required minlength="2" maxlength="60" value="${esc(u.name)}"></label>
+        <label>মোবাইল নম্বর<input value="${esc(u.phone)}" disabled></label>
+        <label>ইমেল (ঐচ্ছিক)<input id="cp-email" data-keep type="email" maxlength="120" value="${esc(u.email || '')}" placeholder="example@gmail.com"></label>
+        <label>জন্ম তারিখ (ঐচ্ছিক)<input id="cp-dob" data-keep type="date" value="${esc(u.dob || '')}"></label>
+        <label>ঠিকানা (ঐচ্ছিক)<input id="cp-addr" data-keep maxlength="250" value="${esc(u.address || '')}" placeholder="গ্রাম / এলাকা, পোস্ট অফিস"></label>
+        <label>ইমার্জেন্সি কন্টাক্ট নম্বর (ঐচ্ছিক)<input id="cp-emg" data-keep inputmode="numeric" maxlength="14" value="${esc(u.emergency_contact || '')}" placeholder="পরিবারের মোবাইল নম্বর"></label>
+        <button class="btn big">প্রোফাইল সেভ করুন</button>
+        <button type="button" class="btn danger big" data-act="cust-logout">লগআউট</button></form>
       <form class="card" data-form="chpass"><h2 style="margin-bottom:10px">পাসওয়ার্ড বদলান</h2>
         ${pwField('cp-old', 'পুরোনো পাসওয়ার্ড', 'required autocomplete="current-password"')}
         ${pwField('cp-new', 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)', 'required minlength="8" maxlength="72" autocomplete="new-password" placeholder="অক্ষর ও সংখ্যা মিলিয়ে লিখুন"')}
@@ -470,6 +513,13 @@
       <h2>আমার সাপোর্ট টিকিট (${tks.length})</h2>
       ${tks.length ? tks.map(t => { const st = TK_ST[t.status] || TK_ST.open; return `<article class="card"><div class="head"><span><b>${esc(t.ticket_no)} · ${esc(t.category)}</b><small>${when(t.created_at)}${t.booking_code ? ' · ' + esc(t.booking_code) : ''}</small></span>${chip(st[1], st[0])}</div><p class="note">${esc(t.message)}</p>${t.admin_reply ? `<div class="warn" style="margin-bottom:0"><b>সাপোর্ট টিমের উত্তর:</b> ${esc(t.admin_reply)}</div>` : ''}</article>`; }).join('') : '<p class="hint center">এখনো কোনো সাপোর্ট টিকিট নেই।</p>'}`);
   };
+  V.enter.settings = () => {
+    T.custPhotoDraft = undefined;
+    const u = cust();
+    if (u) api.rpc('customer', 'customer_profile', { p_phone: u.phone, p_token: u.token }).then(p => {
+      if (p && p.phone) { ls.set(CUST_KEY, JSON.stringify(Object.assign({}, u, p))); if (route() === 'settings') render(); }
+    }).catch(() => {});
+  };
   V.enter.support = () => { const u = cust(); if (u) api.rpc('customer', 'my_tickets', { p_role: 'customer', p_phone: u.phone }).then(r => { S.custTickets = r || []; if (route() === 'support') render(); }).catch(() => {}); };
   V.forms.csupport = async () => {
     const u = cust(); if (!u) return;
@@ -487,11 +537,11 @@
   };
 
   Object.assign(V.act, {
-    menu: () => { const u = cust(); modal(`<img class="mlogo" src="logo.jpg" alt="VIRA Ride">${u ? `<div class="person" style="margin:6px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="ava">${esc(u.name[0])}</div><div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div>` : ''}${[['book', 'bike', 'রাইড বুক করুন'], ['rides', 'list', 'আমার রাইড'], ['fare', 'rupee', 'ভাড়ার তালিকা'], ['safety', 'shield', 'নিরাপত্তা'], ['support', 'chat', 'সাপোর্ট'], ['contact', 'phone', 'যোগাযোগ'], ['settings', 'gear', 'সেটিংস']]
+    menu: () => { const u = cust(); modal(`<img class="mlogo" src="logo.jpg" alt="VIRA Ride">${u ? `<div class="person" style="margin:6px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)">${ava(u.name, u.photo_url)}<div><b>${esc(u.name)}</b><span>${esc(u.phone)}</span></div></div>` : ''}${[['book', 'bike', 'রাইড বুক করুন'], ['rides', 'list', 'আমার রাইড'], ['fare', 'rupee', 'ভাড়ার তালিকা'], ['safety', 'shield', 'নিরাপত্তা'], ['support', 'chat', 'সাপোর্ট'], ['contact', 'phone', 'যোগাযোগ'], ['settings', 'gear', 'সেটিংস']]
       .map(([h, i, l]) => `<button class="mitem" data-act="open" data-id="${h}">${icon(i)}${l}</button>`).join('')}${u ? `<button class="mitem" style="color:var(--r)" data-act="cust-logout">${icon('user')}লগআউট</button>` : ''}<p class="hint">Your Ride, Our Responsibility.</p>`, 'drawer'); },
     cauth: id => { T.authTab = id; render(); },
     'toggle-pw': id => { const e = document.getElementById(id); if (e) e.type = e.type === 'password' ? 'text' : 'password'; },
-    'demo-cust': async () => { const u = await api.rpc('customer', 'customer_login', { p_phone: '9000000099', p_password: 'Demo1234' }); if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login'); ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token })); toast('ডেমো কাস্টমার লগইন হয়েছে'); V.enter.book(); render(); },
+    'demo-cust': async () => { const u = await api.rpc('customer', 'customer_login', { p_phone: '9000000099', p_password: 'Demo1234' }); if (!u || !u.ok) throw new Error((u && u.error) || 'bad_login'); ls.set(CUST_KEY, JSON.stringify({ name: u.name, phone: u.phone, token: u.token, email: u.email || null, dob: u.dob || null, address: u.address || null, emergency_contact: u.emergency_contact || null, photo_url: u.photo_url || null })); toast('ডেমো কাস্টমার লগইন হয়েছে'); V.enter.book(); render(); },
     'cust-logout': () => { V.closeModal(); ls.del(CUST_KEY); resetTrip(); S.rides = []; go('book'); render(); toast('লগআউট হয়েছে'); },
     open: id => { V.closeModal(); if (id === 'rides') T.list = false; go(id); },
     home: () => go('book'),
@@ -553,6 +603,12 @@
         const txt = lbl || 'অক্ষর ও সংখ্যা মিলিয়ে কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন';
         m.querySelector('small').textContent = V.tr ? V.tr(txt) : txt;
       }
+    }
+  });
+  document.addEventListener('change', async e => {
+    if (e.target.id === 'cp-photo' && e.target.files && e.target.files[0]) {
+      try { T.custPhotoDraft = await compressImage(e.target.files[0], 160); toast('ছবি সিলেক্ট হয়েছে — সেভ বাটনে চাপুন'); render(); }
+      catch (err) { toast(msg(err)); }
     }
   });
   document.addEventListener('focusin', e => {

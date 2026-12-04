@@ -89,6 +89,29 @@
     return `<div class="trip">${row('from', b.pickup, 'pickup')}${row('to', b.drop_loc, 'drop')}</div>`;
   };
   const header = (title, back) => `<div class="phead"><button class="iconbtn" data-act="${back || 'back'}" aria-label="পিছনে">${icon('back')}</button><h1>${title}</h1></div>`;
+  const ava = (name, photo, cls) => `<div class="ava${cls ? ' ' + cls : ''}">${photo ? `<img src="${esc(photo)}" alt="">` : esc((String(name || '?').trim()[0] || '?').toUpperCase())}</div>`;
+  function compressImage(file, size) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\//i.test(file.type)) return reject(new Error('সঠিক ছবি বেছে নিন'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('ছবি পড়া যায়নি'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('ছবি লোড হয়নি'));
+        img.onload = () => {
+          const s = size || 160, c = document.createElement('canvas');
+          c.width = s; c.height = s;
+          const ctx = c.getContext('2d');
+          const side = Math.min(img.width, img.height);
+          const sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, s, s);
+          resolve(c.toDataURL('image/jpeg', 0.78));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
   /* ---------- UI ---------- */
   let toastT;
@@ -304,7 +327,8 @@
       toast(ok ? 'ব্যাকগ্রাউন্ড Push অ্যালার্ট চালু হয়েছে!' : 'নোটিফিকেশন পারমিশন দিন ও লগইন থাকুন');
       openTunesModal();
     },
-    sos: () => modal(`<h3>জরুরি সাহায্য</h3><a class="btn danger big" href="tel:112">112 : পুলিশ / ইমার্জেন্সি</a><a class="btn big" href="${tel(S.settings.phone)}">VIRA-কে কল করুন</a><a class="btn wa big" ${ext} href="${wa(S.settings.phone, 'SOS! আমার সাহায্য দরকার। আমার location পাঠাচ্ছি।')}">WhatsApp-এ SOS</a><p class="note">WhatsApp খুলে 📎 → Location পাঠান।</p>`)
+    sos: () => openSosModal(),
+    'sos-gps': () => refreshSosLocation()
   };
 
   /* ---------- ইন-অ্যাপ অ্যাড ও পপআপ ইঞ্জিন ---------- */
@@ -390,7 +414,76 @@
       modal(`<span class="adtag">${c.kind === 'video' ? '🎬 ভিডিও' : '📢 বিশেষ ঘোষণা'}</span><h3 style="margin-top:6px">${esc(c.title)}</h3>${adMedia(c)}${c.body ? `<p class="adtext">${esc(c.body)}</p>` : ''}${adCta(c)}<button class="btn ghost big" data-act="close">বন্ধ করুন</button>`);
     }
   };
-  Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header,
+
+  function buildSosText(loc) {
+    let lines = ['🚨 SOS! আমার জরুরি সাহায্য দরকার!'];
+    let user = null;
+    try {
+      if (APP === 'customer') user = JSON.parse(ls.get('vira_customer_' + api.mode) || 'null');
+      else if (APP === 'rider' && S.rider && S.rider.me) user = S.rider.me;
+    } catch (e) {}
+    if (user && user.name) lines.push(`নাম: ${user.name}${user.phone ? ' (' + user.phone + ')' : ''}`);
+    if (loc && loc.lat != null && loc.lng != null) {
+      lines.push(`📍 আমার লাইভ লোকেশন: https://maps.google.com/?q=${Number(loc.lat).toFixed(6)},${Number(loc.lng).toFixed(6)}`);
+    } else {
+      lines.push('📍 লোকেশন পাওয়া যায়নি — অনুগ্রহ করে আমাকে এখনই কল করুন!');
+    }
+    const active = APP === 'customer'
+      ? (S.rides || []).find(b => OPEN.includes(b.status))
+      : (S.rider && S.rider.active && S.rider.active[0]);
+    if (active) {
+      lines.push(`রাইড কোড: ${active.code}`);
+      lines.push(`রুট: ${active.pickup} → ${active.drop_loc}`);
+      if (active.rider && active.rider.name) lines.push(`রাইডার: ${active.rider.name}${active.rider.vehicle_no ? ' (' + active.rider.vehicle_no + ')' : ''}${active.rider.phone ? ' · ' + active.rider.phone : ''}`);
+    }
+    return lines.join('\n');
+  }
+  function getSosFallbackLoc() {
+    if (S.trip && S.trip.me && S.trip.me.lat != null) return S.trip.me;
+    const active = APP === 'customer' ? (S.rides || []).find(b => OPEN.includes(b.status)) : (S.rider && S.rider.active && S.rider.active[0]);
+    if (active && active.rider && active.rider.lat != null) return { lat: active.rider.lat, lng: active.rider.lng };
+    if (active && active.pickup_lat != null) return { lat: active.pickup_lat, lng: active.pickup_lng };
+    if (S.trip && S.trip.pickup && S.trip.pickup.lat != null) return S.trip.pickup;
+    return null;
+  }
+  function getUserEmergency() {
+    try {
+      if (APP === 'customer') { const u = JSON.parse(ls.get('vira_customer_' + api.mode) || 'null'); return u && u.emergency_contact ? String(u.emergency_contact).replace(/[^0-9]/g, '').slice(-10) : ''; }
+      if (APP === 'rider' && S.rider && S.rider.me && S.rider.me.emergency_contact) return String(S.rider.me.emergency_contact).replace(/[^0-9]/g, '').slice(-10);
+    } catch (e) {}
+    return '';
+  }
+  function updateSosLinks(loc, statusText) {
+    const txt = buildSosText(loc), ec = getUserEmergency();
+    const st = $('#sos-loc-st'); if (st) st.textContent = tr(statusText);
+    const b1 = $('#sos-wa-vira'); if (b1) b1.href = wa(S.settings.phone, txt);
+    const b2 = $('#sos-wa-emg'); if (b2 && ec) b2.href = wa(ec, txt);
+  }
+  async function refreshSosLocation() {
+    const fb = getSosFallbackLoc();
+    updateSosLinks(fb, '📍 আপনার লাইভ GPS লোকেশন নেওয়া হচ্ছে…');
+    try {
+      const g = await (V.locate ? V.locate() : new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), () => no(new Error('gps')), { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }) : no(new Error('gps'))));
+      if (S.trip) S.trip.me = g;
+      updateSosLinks(g, `✓ লাইভ লোকেশন যুক্ত হয়েছে (${g.lat.toFixed(5)}, ${g.lng.toFixed(5)})`);
+    } catch (e) {
+      if (fb) updateSosLinks(fb, '⚠️ GPS পারমিশন মেলেনি — শেষ জানা লোকেশন যুক্ত করা হয়েছে।');
+      else updateSosLinks(null, '⚠️ লোকেশন পারমিশন দিন যাতে Google Maps লিংক যুক্ত হয়।');
+    }
+  }
+  function openSosModal() {
+    const fb = getSosFallbackLoc(), txt = buildSosText(fb), ec = getUserEmergency();
+    modal(`<h3>🚨 জরুরি সাহায্য (SOS)</h3>
+      <p id="sos-loc-st" class="warn" style="margin:6px 0 10px">📍 আপনার লাইভ GPS লোকেশন নেওয়া হচ্ছে…</p>
+      <a class="btn danger big" href="tel:112">112 : পুলিশ / ইমার্জেন্সি</a>
+      <a class="btn big" href="${tel(S.settings.phone)}">VIRA-কে কল করুন</a>
+      <a id="sos-wa-vira" class="btn wa big" ${ext} href="${wa(S.settings.phone, txt)}">📍 WhatsApp-এ SOS (VIRA)</a>
+      ${ec ? `<a id="sos-wa-emg" class="btn wa big" ${ext} href="${wa(ec, txt)}">📍 ইমার্জেন্সি কন্টাক্টে WhatsApp SOS (${esc(ec)})</a>` : ''}
+      <button type="button" class="btn ghost big" data-act="sos-gps">🔄 লোকেশন পারমিশন / রিফ্রেশ</button>`);
+    refreshSosLocation();
+  }
+
+  Object.assign(V, { APP, APP_HOME, api, ls, DEMO, S, $, esc, money, when, kmText, OPEN, STATUS, icon, msg, ERR, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage,
     toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn, sfx, confetti, getTheme, applyTheme });
 
   V.start = function () {

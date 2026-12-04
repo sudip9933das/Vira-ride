@@ -1,16 +1,17 @@
 /* অ্যাডমিন ও রাইডার */
 (function () {
   'use strict';
-  const V = window.V, { api, DEMO, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn } = V;
+  const V = window.V, { api, DEMO, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage, toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn } = V;
   Object.assign(S, { adminTab: 'bookings', filter: 'live', peopleTab: 'customers', peopleQ: '', repTab: 'report', riderTab: 'rides', riderAuth: 'login', locations: [], locAt: 0, preview: null });
 
   const today = d => d && new Date(d).toDateString() === new Date().toDateString();
   const sum = (a, k) => a.reduce((t, x) => t + (Number(x[k]) || 0), 0);
   const val = id => document.getElementById(id).value.trim();
-  const head = (title, right) => `<div class="shead"><img src="icon-192.png" alt=""><h1>${title}</h1>${right || ''}</div>`;
+  const appIcon = () => V.APP === 'admin' ? 'icon-admin-192.png' : 'icon-rider-192.png';
+  const head = (title, right) => `<div class="shead"><img src="${appIcon()}" alt="VIRA"><h1>${title}</h1>${right || ''}</div>`;
   const page = (title, body, right) => ({ html: `<div class="page">${head(title, right)}${body}</div>` });
   const loading = title => page(title, `<div class="empty"><p>${S.error ? esc(S.error) : 'লোড হচ্ছে…'}</p>${S.error && !DEMO ? '<button class="btn ghost" data-act="logout">লগআউট</button>' : ''}</div>`);
-  const gate = (title, body) => ({ html: `<div class="page gate"><div class="shead"><img src="icon-192.png" alt=""><h1>${title}</h1></div><img class="glogo" src="logo.jpg" alt="VIRA Ride">${body}<div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div></div>` });
+  const gate = (title, body) => ({ html: `<div class="page gate"><div class="shead"><img src="${appIcon()}" alt="VIRA"><h1>${title}</h1></div><img class="glogo" src="logo.jpg" alt="VIRA Ride">${body}<div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div></div>` });
   const emailForm = (form, label) => `<form class="card" data-form="${form}"><label>ইমেল<input id="l-email" data-keep type="email" required autocomplete="username"></label><label>পাসওয়ার্ড<input id="l-pass" data-keep type="password" required minlength="6" autocomplete="current-password"></label><button class="btn big">${label}</button></form>`;
   const stats = list => `<div class="stats">${list.map(([v, l, hot]) => `<div class="${hot ? 'hot' : ''}"><b>${v}</b>${l}</div>`).join('')}</div>`;
   const has = (b, k) => b[k + '_lat'] != null;
@@ -92,11 +93,34 @@
 
   function allCustomers() {
     const map = {};
-    (S.admin.customers || []).forEach(c => { map[c.phone] = { phone: c.phone, name: c.name, created_at: c.created_at, locked_until: c.locked_until, registered: true }; });
+    (S.admin.customers || []).forEach(c => {
+      map[c.phone] = { phone: c.phone, name: c.name, email: c.email || '', dob: c.dob || '', address: c.address || '', emergency_contact: c.emergency_contact || '', photo_url: c.photo_url || '', created_at: c.created_at, locked_until: c.locked_until, registered: true };
+    });
     S.admin.bookings.forEach(b => {
-      if (!map[b.phone]) map[b.phone] = { phone: b.phone, name: b.customer_name, created_at: b.created_at, locked_until: null, registered: false };
+      if (!map[b.phone]) map[b.phone] = { phone: b.phone, name: b.customer_name, email: '', dob: '', address: '', emergency_contact: '', photo_url: '', created_at: b.created_at, locked_until: null, registered: false };
     });
     return Object.values(map).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  }
+  const kvBox = rows => {
+    const list = rows.filter(x => x && x[1]);
+    return list.length ? `<div class="kvlist">${list.map(([k, v, isTel]) => `<div class="kv"><span>${k}</span><b>${isTel ? `<a class="link" style="padding:0" href="${tel(v)}">${esc(v)}</a>` : esc(v)}</b></div>`).join('')}</div>` : '';
+  };
+  const REQ_LABELS = [
+    ['name', 'নাম'], ['vehicle_no', 'বাইকের নম্বর'], ['upi_id', 'UPI ID'], ['bike_model', 'বাইকের মডেল ও রঙ'],
+    ['dl_no', 'ড্রাইভিং লাইসেন্স'], ['email', 'ইমেল'], ['dob', 'জন্ম তারিখ'], ['address', 'ঠিকানা'], ['emergency_contact', 'ইমার্জেন্সি নম্বর']
+  ];
+  function pendingReqBox(r) {
+    const req = r && r.pending_profile;
+    if (!req || typeof req !== 'object') return '';
+    const id = esc(r.id);
+    const diffs = REQ_LABELS.filter(([k]) => (k in req) && String(req[k] ?? '') !== String(r[k] ?? '')).map(([k, lbl]) =>
+      `<div class="diffrow"><span>${lbl}</span><b>${esc(r[k] || '—')} → ${esc(req[k] || '—')}</b></div>`).join('');
+    const photoChg = req.photo_url && req.photo_url !== r.photo_url
+      ? `<div class="diffrow" style="align-items:center"><span>নতুন প্রোফাইল ছবি</span>${ava(req.name || r.name, req.photo_url)}</div>` : '';
+    return `<div class="reqbox"><h4>⏳ প্রোফাইল / KYC পরিবর্তনের অনুরোধ</h4>
+      <small style="display:block;margin-bottom:6px;opacity:.8">${r.pending_profile_at ? when(r.pending_profile_at) : ''}</small>
+      ${photoChg}${diffs || '<p class="note" style="margin:4px 0">নতুন তথ্য অনুমোদনের অপেক্ষায়।</p>'}
+      <div class="row" style="margin-top:8px"><button class="btn" data-act="rpro-approve" data-id="${id}">✓ অনুমোদন করুন</button><button class="btn danger" data-act="rpro-reject-ask" data-id="${id}">✕ বাতিল করুন</button></div></div>`;
   }
   function csvCell(v) {
     const s = String(v ?? '').replace(/\r?\n/g, ' ').replace(/^[=+\-@]/, "'$&");
@@ -118,10 +142,10 @@
     let title, phone, extra;
     if (kind === 'rider') {
       const r = riderOf(key) || { name: 'Rider', phone: '', vehicle_no: '', created_at: '' };
-      title = r.name; phone = r.phone; extra = ['Vehicle No', r.vehicle_no, 'Joined', when(r.created_at)];
+      title = r.name; phone = r.phone; extra = ['Login Email', r.login_email || r.email || '', 'Vehicle No', r.vehicle_no, 'Bike Model', r.bike_model || '', 'UPI', r.upi_id || '', 'DL', r.dl_no || '', 'DOB', r.dob || '', 'Address', r.address || '', 'Emergency', r.emergency_contact || '', 'Joined', when(r.created_at)];
     } else {
       const c = allCustomers().find(x => x.phone === key) || { name: 'Customer', phone: key, created_at: '' };
-      title = c.name; phone = c.phone; extra = ['Account', c.registered ? 'Registered (Encrypted Password)' : 'Phone Booking', 'Joined', when(c.created_at)];
+      title = c.name; phone = c.phone; extra = ['Account', c.registered ? 'Registered' : 'Phone Booking', 'Email', c.email || '', 'DOB', c.dob || '', 'Address', c.address || '', 'Emergency', c.emergency_contact || '', 'Joined', when(c.created_at)];
     }
     const rows = [
       ['VIRA Ride - User Report'],
@@ -139,19 +163,40 @@
   async function showUserDetail(kind, key) {
     const hist = await api.rpc('admin', 'admin_user_history', { p_kind: kind, p_key: key }) || [];
     const done = hist.filter(b => b.status === 'completed'), canc = hist.filter(b => b.status === 'cancelled');
-    let headHtml = '', resetBtn = '';
+    let headHtml = '', resetBtn = '', infoHtml = '';
     if (kind === 'rider') {
       const r = riderOf(key); if (!r) return;
-      headHtml = `<div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}</span></div></div>`;
+      headHtml = `<div class="person">${ava(r.name, r.photo_url)}<div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}</span></div></div>`;
+      infoHtml = kvBox([
+        ['মোবাইল (লগইন)', r.phone, true],
+        ['ইমেল (লগইন)', r.login_email || r.email || 'দেওয়া হয়নি'],
+        ['বাইকের নম্বর', r.vehicle_no],
+        ['বাইকের মডেল', r.bike_model || 'দেওয়া হয়নি'],
+        ['UPI ID', r.upi_id || 'দেওয়া হয়নি'],
+        ['ড্রাইভিং লাইসেন্স', r.dl_no || 'দেওয়া হয়নি'],
+        ['জন্ম তারিখ', r.dob || 'দেওয়া হয়নি'],
+        ['ঠিকানা', r.address || 'দেওয়া হয়নি'],
+        ['ইমার্জেন্সি নম্বর', r.emergency_contact || 'দেওয়া হয়নি', !!r.emergency_contact],
+        ['যোগদানের তারিখ', when(r.created_at)]
+      ]) + pendingReqBox(r);
     } else {
       const c = allCustomers().find(x => x.phone === key); if (!c) return;
       const locked = c.locked_until && new Date(c.locked_until) > Date.now();
-      headHtml = `<div class="person"><div class="ava">${esc(c.name[0])}</div><div><b>${esc(c.name)}</b><span>${esc(c.phone)} · ${c.registered ? (locked ? 'লক আছে' : 'রেজিস্টার্ড') : 'ফোন বুকিং'}</span></div></div>`;
+      headHtml = `<div class="person">${ava(c.name, c.photo_url)}<div><b>${esc(c.name)}</b><span>${esc(c.phone)} · ${c.registered ? (locked ? 'লক আছে' : 'রেজিস্টার্ড') : 'ফোন বুকিং'}</span></div></div>`;
+      infoHtml = kvBox([
+        ['মোবাইল (লগইন)', c.phone, true],
+        ['ইমেল', c.email || 'দেওয়া হয়নি'],
+        ['জন্ম তারিখ', c.dob || 'দেওয়া হয়নি'],
+        ['ঠিকানা', c.address || 'দেওয়া হয়নি'],
+        ['ইমার্জেন্সি নম্বর', c.emergency_contact || 'দেওয়া হয়নি', !!c.emergency_contact],
+        ['অ্যাকাউন্ট ধরন', c.registered ? (locked ? 'লক আছে' : 'রেজিস্টার্ড') : 'ফোন বুকিং'],
+        ['যোগদানের তারিখ', when(c.created_at)]
+      ]);
       if (c.registered) resetBtn = `<button class="btn ghost big" data-act="cust-reset-ask" data-id="${esc(c.phone)}">🔑 পাসওয়ার্ড রিসেট / আনলক</button>`;
     }
     const listHtml = hist.length ? hist.map(b => `<div class="mini"><span><b>${esc(b.code)} · ${esc(b.pickup)} → ${esc(b.drop_loc)}</b><small>${when(b.created_at)} · ${esc(b.km)} km · ${money(b.fare)}${b.cancelled_by ? ' · বাতিল: ' + esc(b.cancelled_by) : ''}</small></span>${chip(b.status)}</div>`).join('')
       : '<p class="hint center">এখনো কোনো রাইড নেই।</p>';
-    modal(`<h3>${kind === 'rider' ? 'রাইডারের সম্পূর্ণ তথ্য' : 'কাস্টমারের সম্পূর্ণ তথ্য'}</h3>${headHtml}
+    modal(`<h3>${kind === 'rider' ? 'রাইডারের সম্পূর্ণ তথ্য' : 'কাস্টমারের সম্পূর্ণ তথ্য'}</h3>${headHtml}${infoHtml}
       ${stats([[hist.length, 'মোট রাইড'], [done.length, 'সম্পন্ন'], [canc.length, 'বাতিল']])}
       <button class="btn big" data-act="dl-user" data-id="${esc(kind + ':' + key)}">⬇ সম্পূর্ণ ফাইল ডাউনলোড (CSV)</button>
       ${resetBtn}
@@ -161,11 +206,12 @@
   function adminRiders() {
     const q = (S.peopleQ || '').trim().toLowerCase();
     const isCust = S.peopleTab === 'customers';
-    const C = allCustomers(), R = S.admin.riders.slice().sort((a, b) => (a.approved - b.approved) || (b.online - a.online));
-    const fC = q ? C.filter(c => c.name.toLowerCase().includes(q) || c.phone.includes(q)) : C;
-    const fR = q ? R.filter(r => r.name.toLowerCase().includes(q) || r.phone.includes(q) || r.vehicle_no.toLowerCase().includes(q)) : R;
-    const searchBar = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="ptab" data-id="customers" class="${isCust ? 'on' : ''}">কাস্টমার (${C.length})</button><button type="button" data-act="ptab" data-id="riders" class="${isCust ? '' : 'on'}">রাইডার (${R.length})</button></div>
-      <div style="margin:0 16px 8px"><input id="people-q" data-keep type="search" value="${esc(S.peopleQ)}" placeholder="নাম বা মোবাইল নম্বর দিয়ে খুঁজুন…" aria-label="নাম বা মোবাইল নম্বর দিয়ে খুঁজুন"></div>`;
+    const C = allCustomers(), R = S.admin.riders.slice().sort((a, b) => (!!b.pending_profile - !!a.pending_profile) || (a.approved - b.approved) || (b.online - a.online));
+    const pendReq = R.filter(r => !!r.pending_profile).length;
+    const fC = q ? C.filter(c => c.name.toLowerCase().includes(q) || c.phone.includes(q) || (c.email || '').toLowerCase().includes(q) || (c.address || '').toLowerCase().includes(q) || (c.emergency_contact || '').includes(q)) : C;
+    const fR = q ? R.filter(r => r.name.toLowerCase().includes(q) || r.phone.includes(q) || r.vehicle_no.toLowerCase().includes(q) || (r.login_email || r.email || '').toLowerCase().includes(q) || (r.address || '').toLowerCase().includes(q)) : R;
+    const searchBar = `<div class="seg pad" style="margin-top:12px"><button type="button" data-act="ptab" data-id="customers" class="${isCust ? 'on' : ''}">কাস্টমার (${C.length})</button><button type="button" data-act="ptab" data-id="riders" class="${isCust ? '' : 'on'}">রাইডার (${R.length})${pendReq ? ' · ' + pendReq + '⏳' : ''}</button></div>
+      <div style="margin:0 16px 8px"><input id="people-q" data-keep type="search" value="${esc(S.peopleQ)}" placeholder="নাম, মোবাইল বা ইমেল দিয়ে খুঁজুন…" aria-label="নাম বা মোবাইল নম্বর দিয়ে খুঁজুন"></div>`;
     if (isCust) {
       return page('কাস্টমার ও রাইডার', `${searchBar}
         ${fC.length ? fC.map(c => {
@@ -174,7 +220,9 @@
           const locked = c.locked_until && new Date(c.locked_until) > Date.now();
           const st = locked ? ['লক আছে', 'cancelled'] : c.registered ? ['রেজিস্টার্ড', 'completed'] : ['ফোন বুকিং', 'off'];
           const ph = esc(c.phone);
-          return `<article class="card"><div class="person"><div class="ava">${esc(c.name[0])}</div><div><b>${esc(c.name)}</b><span>${ph}</span></div>${chip(st[1], st[0])}</div>
+          const details = [c.email ? '✉️ ' + esc(c.email) : '', c.dob ? '🎂 ' + esc(c.dob) : '', c.emergency_contact ? '🆘 ' + esc(c.emergency_contact) : '', c.address ? '📍 ' + esc(c.address) : ''].filter(Boolean).join(' · ');
+          return `<article class="card"><div class="person">${ava(c.name, c.photo_url)}<div><b>${esc(c.name)}</b><span>${ph}</span></div>${chip(st[1], st[0])}</div>
+            ${details ? `<p class="note" style="margin:4px 0 6px">${details}</p>` : ''}
             <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b></div>
             <div class="acts"><a href="${tel(c.phone)}">কল</a><button data-act="user-detail" data-id="customer:${ph}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="customer:${ph}">⬇ ডাউনলোড</button>${c.registered ? `<button data-act="cust-reset-ask" data-id="${ph}">🔑 পাসওয়ার্ড</button>` : ''}</div></article>`;
         }).join('') : '<div class="empty"><p>কোনো কাস্টমার পাওয়া যায়নি।</p></div>'}`);
@@ -186,7 +234,11 @@
         const st = r.blocked ? ['ব্লক', 'cancelled'] : !r.approved ? ['অনুমোদন বাকি', 'new'] : r.online ? ['অনলাইন', 'completed'] : ['অফলাইন', 'off'];
         const id = esc(r.id);
         const paidC = sum((S.admin.commission_payments || []).filter(p => p.rider_id === r.id), 'amount'), dueC = Math.max(0, sum(d, 'commission') - paidC);
-        return `<article class="card"><div class="person"><div class="ava">${esc(r.name[0])}</div><div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}${r.bike_model ? ' · ' + esc(r.bike_model) : ''}</span></div>${chip(st[1], st[0])}</div>
+        const emailVal = r.login_email || r.email || '';
+        const details = [emailVal ? '✉️ ' + esc(emailVal) : '', r.dob ? '🎂 ' + esc(r.dob) : '', r.emergency_contact ? '🆘 ' + esc(r.emergency_contact) : '', r.upi_id ? '💳 ' + esc(r.upi_id) : '', r.dl_no ? '🪪 ' + esc(r.dl_no) : '', r.address ? '📍 ' + esc(r.address) : ''].filter(Boolean).join(' · ');
+        return `<article class="card${r.pending_profile ? ' b-new' : ''}"><div class="person">${ava(r.name, r.photo_url)}<div><b>${esc(r.name)} ${r.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</b><span>${esc(r.phone)} · ${esc(r.vehicle_no)}${r.bike_model ? ' · ' + esc(r.bike_model) : ''}</span></div>${chip(st[1], st[0])}</div>
+          ${details ? `<p class="note" style="margin:4px 0 6px">${details}</p>` : ''}
+          ${pendingReqBox(r)}
           <div class="meta"><span>মোট ${all.length}</span><span>শেষ ${d.length}</span><span>বাতিল ${cn.length}</span><b>${money(sum(d, 'fare'))}</b><span>বকেয়া কমিশন: ${money(dueC)}</span><span>${stars.length ? '★ ' + (sum(stars, 'rating') / stars.length).toFixed(1) : ''}</span></div>
           <div class="acts"><a href="${tel(r.phone)}">কল</a><button data-act="user-detail" data-id="rider:${id}">সব তথ্য</button><button class="yes" data-act="dl-user" data-id="rider:${id}">⬇ ডাউনলোড</button><button data-act="comm-ask" data-id="${id}">💰 কমিশন জমা</button><button data-act="verify-rider" data-id="${id}" data-n="${r.verified ? '0' : '1'}">${r.verified ? 'Unverify' : '✓ Verify'}</button>${!r.approved || r.blocked ? `<button class="yes" data-act="rider-set" data-id="${id}">${r.blocked ? 'আনব্লক' : 'অনুমোদন দিন'}</button>` : ''}${!r.blocked ? `<button class="red" data-act="block-ask" data-id="${id}">ব্লক</button>` : ''}</div></article>`;
       }).join('') : '<div class="empty"><p>কোনো রাইডার পাওয়া যায়নি।</p></div>'}`);
@@ -283,7 +335,7 @@
         <label class="check"><input type="checkbox" id="rf-on" data-keep ${s.ref_enabled !== false ? 'checked' : ''}> কাস্টমার অ্যাপে রেফারেল অফার চালু রাখুন</label>
         <label>রেফার ছাড়ের পরিমাণ (₹)<input id="rf-amt" data-keep type="number" min="0" max="500" step="1" value="${esc(s.ref_discount ?? 10)}" required></label>
         <button class="btn big">রেফার সেটিং সেভ করুন</button></form>
-      <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
+      <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button class="editbtn" data-act="place-edit" data-id="${i}">এডিট</button><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
         <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button></div>
       <p class="note pad">${V.geo.trial ? '⚠️ ম্যাপ এখন পরীক্ষামূলক ফ্রি সার্ভারে চলছে। ব্যবসা শুরুর আগে config.js-এ Geoapify key বসান।' : '✓ ম্যাপ Geoapify key দিয়ে চলছে।'}</p>
       <div class="row pad">${alertBtn()}<button class="btn ghost" data-act="logout">লগআউট</button></div>
@@ -308,10 +360,13 @@
 
   V.savePlace = async p => {
     const name = ($('#pinlabel').value.trim() || p.name).slice(0, 60);
-    const list = ((S.admin && S.admin.settings.places) || S.settings.places || []).concat({ n: name, lat: p.lat, lng: p.lng });
-    await api.rpc('admin', 'admin_save_places', { p_places: list });
-    S.settings = Object.assign({}, S.settings, { places: list }); if (S.admin) S.admin.settings = S.settings;
-    S.adminVer = null; S.trip.pin = null; toast('জায়গা যোগ হলো'); window.history.back();
+    const cur = ((S.admin && S.admin.settings.places) || S.settings.places || []).slice();
+    const editIdx = S.trip && S.trip.pin && S.trip.pin.editIdx != null ? Number(S.trip.pin.editIdx) : null;
+    if (editIdx != null && editIdx >= 0 && editIdx < cur.length) cur[editIdx] = { n: name, lat: p.lat, lng: p.lng };
+    else cur.push({ n: name, lat: p.lat, lng: p.lng });
+    await api.rpc('admin', 'admin_save_places', { p_places: cur });
+    S.settings = Object.assign({}, S.settings, { places: cur }); if (S.admin) S.admin.settings = S.settings;
+    S.adminVer = null; S.trip.pin = null; toast(editIdx != null ? 'জায়গা আপডেট হলো' : 'জায়গা যোগ হলো'); window.history.back();
   };
 
   /* ================= রাইডার ================= */
@@ -367,7 +422,9 @@
     return `<article class="card offer ${selected ? 'sel' : ''}${urgent ? ' urgent-blink' : ''}" data-ocard="${id}" data-ostart="${startMs}" data-opaused="${paused ? 1 : 0}"><div class="head"><strong>${money(b.fare)}</strong>${chip('new', b.direct ? 'শুধু আপনার জন্য' : 'নতুন রাইড')}</div>
       ${timerBar}
       <div class="metrics"><span><b>${esc(b.km)} km</b>দূরত্ব</span><span><b>~${estMins} মিনিট</b>আনুমানিক সময়</span><span><b>${fix && has(b, 'pickup') ? kmText(V.straightKm(fix, point(b, 'pickup'))) : (b.pay_pref === 'upi' ? 'UPI' : 'ক্যাশ')}</b>${fix && has(b, 'pickup') ? 'পিকআপ (সোজা)' : 'পেমেন্ট'}</span></div>
-      ${trip(b)}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}
+      <div class="trip"><p class="from"><span class="trip-lbl">পিকআপ</span>${esc(b.pickup)}</p><p class="to"><span class="trip-lbl">গন্তব্য</span>${esc(b.drop_loc)}</p></div>
+      ${has(b, 'pickup') && has(b, 'drop') ? `<div class="links"><a ${ext} href="${mapPoint(b.pickup_lat, b.pickup_lng)}">${icon('pin')} পিকআপ ম্যাপ</a><a ${ext} href="https://www.google.com/maps/dir/?api=1&origin=${Number(b.pickup_lat)},${Number(b.pickup_lng)}&destination=${Number(b.drop_lat)},${Number(b.drop_lng)}">${icon('map')} পুরো রাস্তা</a></div>` : ''}
+      ${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}
       ${b.fare_req_amount ? `<p class="note warn">💰 ভাড়া বাড়ানোর অনুরোধ পাঠানো হয়েছে: <b>${money(b.fare_req_amount)}</b></p>` : ''}
       <div class="offer-tools"><button type="button" class="callbtn" data-act="call-offer" data-id="${id}">📞 কাস্টমারকে কল</button><button type="button" class="farebtn" data-act="req-fare" data-id="${id}">💰 ভাড়া বাড়ান</button></div>
       <div class="row"><button class="btn ghost" data-act="skip" data-id="${id}">নেব না</button>${selected || noPreview ? '' : `<button class="btn ghost" data-act="preview" data-id="${id}">ম্যাপ</button>`}<button class="btn grow" data-act="accept" data-id="${id}">Accept করুন</button></div></article>`;
@@ -494,7 +551,12 @@
     };
   }
 
-  const profileFields = () => '<label>পুরো নাম<input id="r-name" data-keep required maxlength="60"></label><label>মোবাইল<input id="r-phone" data-keep required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}"></label><label>বাইকের নম্বর<input id="r-veh" data-keep required maxlength="20" placeholder="WB 33 A 1234"></label>';
+  const profileFields = () => `<label>পুরো নাম<input id="r-name" data-keep required maxlength="60"></label><label>মোবাইল<input id="r-phone" data-keep required inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}"></label><label>বাইকের নম্বর<input id="r-veh" data-keep required maxlength="20" placeholder="WB 33 A 1234"></label>
+    <details class="optbox"><summary>＋ অতিরিক্ত তথ্য (ঐচ্ছিক — পরে প্রোফাইল থেকেও দিতে পারবেন)</summary>
+      <label>জন্ম তারিখ (ঐচ্ছিক)<input id="r-dob" data-keep type="date"></label>
+      <label>ঠিকানা (ঐচ্ছিক)<input id="r-addr" data-keep maxlength="250" placeholder="গ্রাম / এলাকা, পোস্ট অফিস"></label>
+      <label>ইমার্জেন্সি কন্টাক্ট নম্বর (ঐচ্ছিক)<input id="r-emg" data-keep inputmode="numeric" maxlength="14" placeholder="পরিবারের মোবাইল নম্বর"></label>
+    </details>`;
   V.views.rider = () => {
     if (!S.authed.rider) {
       if (DEMO) return gate('রাইডার লগইন', `<div class="card"><p>ডেমো: যেকোনো রাইডার হিসেবে ঢুকুন</p>${api.riders().map(r => `<button class="mini" data-act="demo-rider" data-id="${esc(r.id)}"><span><b>${esc(r.name)}</b><small>${esc(r.vehicle_no)}</small></span>${chip(r.approved ? 'completed' : 'new', r.approved ? 'অনুমোদিত' : 'বাকি')}</button>`).join('')}</div>`);
@@ -525,7 +587,9 @@
       const R_ISSUES = ['কাস্টমার পিকআপে আসছে না', 'কাস্টমার টাকা দিচ্ছে না', 'কাস্টমারের ব্যবহার খারাপ', 'বেশি দূর নিয়ে যাওয়ার চেষ্টা করছে', 'ভাড়া / কমিশন সমস্যা', 'অন্যান্য সমস্যা'];
       const TK_ST = { open: ['খোলা', 'new'], in_progress: ['দেখা হচ্ছে', 'forwarded'], resolved: ['সমাধান হয়েছে', 'completed'] };
       const tks = S.riderTickets || [];
-      return page('রাইডার সাপোর্ট', `<form class="card" data-form="rsupport"><h2 style="margin-bottom:8px">🎧 সাপোর্ট টিমকে জানান</h2>
+      return page('রাইডার সাপোর্ট', `<a class="contact y" href="${tel(S.rider.admin_phone)}">${icon('phone')}<span>অ্যাডমিনকে কল করুন<b>${esc(S.rider.admin_phone)}</b></span></a>
+        <a class="contact g" ${ext} href="${wa(S.rider.admin_phone, `নমস্কার অ্যাডমিন, আমি রাইডার ${me.name} (${me.phone})। আমার সাহায্যের প্রয়োজন।`)}">${icon('chat')}<span>অ্যাডমিনকে WhatsApp<b>${esc(S.rider.admin_phone)}</b></span></a>
+        <form class="card" data-form="rsupport"><h2 style="margin-bottom:8px">🎧 সাপোর্ট টিমকে জানান</h2>
         <p class="hint" style="margin-top:0">যেকোনো সমস্যায় সরাসরি অ্যাডমিন টিমের সাহায্য নিন।</p>
         <label>সমস্যার ধরন<select id="rs-cat">${R_ISSUES.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label>
         <label>বুকিং কোড (ঐচ্ছিক)<input id="rs-code" data-keep maxlength="20" placeholder="যেমন: VR-1001"></label>
@@ -539,15 +603,29 @@
       const totReq = st.accepted + st.skipped, accPct = totReq ? Math.round(st.accepted * 100 / totReq) + '%' : '100%';
       const rated = H.filter(b => b.rating), avgR = rated.length ? '★ ' + (sum(rated, 'rating') / rated.length).toFixed(1) : 'নতুন';
       const hrs = Math.floor((st.online_mins || 0) / 60), mns = (st.online_mins || 0) % 60;
-      return page('প্রোফাইল', `<div class="card center"><div class="ava lg">${esc(me.name[0])}</div><h2>${esc(me.name)} ${me.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</h2><p>${esc(me.phone)}</p><span class="plate">${esc(me.vehicle_no)}</span>${me.bike_model ? `<p class="hint">${esc(me.bike_model)}</p>` : ''}</div>
+      const pend = me.pending_profile || null;
+      const curVal = k => (pend && pend[k] != null) ? pend[k] : (me[k] || '');
+      const previewPhoto = S.riderPhotoDraft !== undefined ? S.riderPhotoDraft : (pend && pend.photo_url ? pend.photo_url : me.photo_url);
+      return page('প্রোফাইল', `<div class="card center">${ava(me.name, previewPhoto, 'lg')}
+        <label class="photo-pick">📷 প্রোফাইল ছবি আপলোড<input id="rp-photo" type="file" accept="image/*" hidden></label>
+        <h2>${esc(me.name)} ${me.verified ? '<span class="vbadge">✓ Verified</span>' : ''}</h2><p>${esc(me.phone)}</p><span class="plate">${esc(me.vehicle_no)}</span>${me.bike_model ? `<p class="hint">${esc(me.bike_model)}</p>` : ''}</div>
       ${stats([[hrs + 'ঘ ' + mns + 'মি', 'আজ অনলাইন'], [avgR, 'গড় রেটিং'], [accPct, 'অ্যাক্সেপ্ট রেট']])}
-      <form class="card" data-form="rpro"><h2 style="margin-bottom:10px">UPI ও ডকুমেন্ট (KYC)</h2>
-        <label>আপনার UPI ID (অটো QR কোডের জন্য)<input id="rp-upi" data-keep value="${esc(me.upi_id || '')}" placeholder="যেমন: name@ybl বা 9876543210@upi"></label>
-        <label>বাইকের মডেল ও রঙ<input id="rp-bike" data-keep maxlength="60" value="${esc(me.bike_model || '')}" placeholder="যেমন: Honda Shine (Black)"></label>
-        <label>ড্রাইভিং লাইসেন্স নম্বর<input id="rp-dl" data-keep maxlength="30" value="${esc(me.dl_no || '')}" placeholder="যেমন: WB34-2021004512"></label>
-        <button class="btn big">তথ্য সেভ করুন</button></form>
+      ${pend ? `<div class="card warn" style="margin:10px 16px">⏳ আপনার প্রোফাইল / UPI / KYC পরিবর্তনের অনুরোধ অ্যাডমিনের অনুমোদনের অপেক্ষায় আছে। অনুমোদন হলেই এটি আপডেট হবে।</div>` : ''}
+      ${!pend && me.pending_reject_reason ? `<div class="card" style="margin:10px 16px;border-color:var(--r);color:var(--r)"><b>❌ শেষ পরিবর্তন অনুরোধ বাতিল হয়েছে:</b> ${esc(me.pending_reject_reason)}</div>` : ''}
+      <form class="card" data-form="rpro"><h2 style="margin-bottom:4px">প্রোফাইল, UPI ও ডকুমেন্ট (KYC)</h2>
+        <p class="hint" style="margin:0 0 10px">কোনো পরিবর্তন করলে অনুরোধ অ্যাডমিনের কাছে যাবে এবং অনুমোদনের পর আপডেট হবে।</p>
+        <label>পুরো নাম<input id="rp-name" data-keep required minlength="2" maxlength="60" value="${esc(curVal('name'))}"></label>
+        <label>বাইকের নম্বর<input id="rp-veh" data-keep required maxlength="20" value="${esc(curVal('vehicle_no'))}"></label>
+        <label>আপনার UPI ID (অটো QR কোডের জন্য)<input id="rp-upi" data-keep value="${esc(curVal('upi_id'))}" placeholder="যেমন: name@ybl বা 9876543210@upi"></label>
+        <label>বাইকের মডেল ও রঙ<input id="rp-bike" data-keep maxlength="60" value="${esc(curVal('bike_model'))}" placeholder="যেমন: Honda Shine (Black)"></label>
+        <label>ড্রাইভিং লাইসেন্স নম্বর<input id="rp-dl" data-keep maxlength="30" value="${esc(curVal('dl_no'))}" placeholder="যেমন: WB34-2021004512"></label>
+        <label>ইমেল (ঐচ্ছিক)<input id="rp-email" data-keep type="email" maxlength="120" value="${esc(curVal('email'))}" placeholder="example@gmail.com"></label>
+        <label>জন্ম তারিখ (ঐচ্ছিক)<input id="rp-dob" data-keep type="date" value="${esc(curVal('dob'))}"></label>
+        <label>ঠিকানা (ঐচ্ছিক)<input id="rp-addr" data-keep maxlength="250" value="${esc(curVal('address'))}" placeholder="গ্রাম / এলাকা, পোস্ট অফিস"></label>
+        <label>ইমার্জেন্সি কন্টাক্ট নম্বর (ঐচ্ছিক)<input id="rp-emg" data-keep inputmode="numeric" maxlength="14" value="${esc(curVal('emergency_contact'))}" placeholder="পরিবারের মোবাইল নম্বর"></label>
+        <button class="btn big">পরিবর্তন অনুরোধ পাঠান</button></form>
       <div class="card"><h2 style="margin-bottom:8px">ভাষা (Language)</h2><p class="hint" style="margin-top:0">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div>
-      <a class="btn big pad" href="${tel(S.rider.admin_phone)}">অ্যাডমিনকে কল</a><div class="row pad">${alertBtn()}<button class="btn ghost" data-act="logout">লগআউট</button></div>`);
+      <div class="row pad">${alertBtn()}<button class="btn ghost" data-act="logout">লগআউট</button></div>`);
     }
     return riderHome();
   };
@@ -564,7 +642,7 @@
   V.navItems = r => {
     const btn = (act, id, ic, label, on, badge) => `<button data-act="${act}" data-id="${id}" class="${on ? 'on' : ''}">${icon(ic)}<span>${label}</span>${badge ? `<em>${badge}</em>` : ''}</button>`;
     if (r === 'admin' && S.authed.admin && S.admin) {
-      const n = S.admin.bookings.filter(b => b.status === 'new').length, p = S.admin.riders.filter(x => !x.approved && !x.blocked).length;
+      const n = S.admin.bookings.filter(b => b.status === 'new').length, p = S.admin.riders.filter(x => (!x.approved && !x.blocked) || !!x.pending_profile).length;
       return [['bookings', 'list', 'বুকিং', n], ['map', 'map', 'লাইভ ম্যাপ'], ['riders', 'users', 'লোকজন', p], ['report', 'chart', 'রিপোর্ট'], ['setup', 'gear', 'সেটিং']]
         .map(([h, i, l, c]) => btn('atab', h, i, l, S.adminTab === h, c));
     }
@@ -644,6 +722,9 @@
     },
     phonebook: () => V.startPhone(),
     'place-add': () => V.openPin('place'),
+    'place-edit': id => { const pl = S.admin && S.admin.settings.places[Number(id)]; if (!pl) return; V.openPin('place', { lat: pl.lat, lng: pl.lng, name: pl.n, idx: Number(id) }); },
+    'rpro-approve': id => act('admin', 'admin_review_rider_profile', { p_rider: id, p_approve: true, p_reason: null }, 'রাইডারের প্রোফাইল / KYC অনুমোদন ও আপডেট হয়েছে!'),
+    'rpro-reject-ask': id => modal(`<h3>পরিবর্তন অনুরোধ বাতিল করবেন?</h3><form data-form="rpro-reject" data-id="${esc(id)}"><label>বাতিলের কারণ (ঐচ্ছিক)<input id="rj-why" maxlength="160" placeholder="যেমন: ড্রাইভিং লাইসেন্স নম্বর সঠিক নয়"></label><button class="btn danger big">অনুরোধ বাতিল করুন</button></form>`),
     'place-ask': id => { const p = S.admin && S.admin.settings.places[id]; if (!p) return; confirmBox(`"${esc(p.n)}" মুছবেন?`, 'মুছুন', 'place-del', id); },
     'place-del': id => {
       const list = S.admin.settings.places.filter((_, i) => i !== Number(id));
@@ -689,13 +770,24 @@
     finish: async (id, el) => { const o = await act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n }, 'রাইড শেষ!'); if (o && V.sfx) V.sfx('done'); return o; }
   });
 
-  const profile = () => ({ p_name: val('r-name'), p_phone: val('r-phone'), p_vehicle: val('r-veh') });
+  const optVal = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
+  const profile = () => ({ p_name: val('r-name'), p_phone: val('r-phone'), p_vehicle: val('r-veh'), p_email: optVal('l-email') || null, p_dob: optVal('r-dob') || null, p_address: optVal('r-addr') || null, p_emergency: optVal('r-emg') || null });
   Object.assign(V.forms, {
     admin: async () => { await api.login('admin', val('l-email'), val('l-pass')); S.admin = null; await refresh(); },
     rider: async () => { await api.login('rider', val('l-email'), val('l-pass')); S.rider = null; S.seen = null; await refresh(); },
     register: async () => { const p = profile(); if (!(await api.hasSession('rider'))) await api.register(val('l-email'), val('l-pass')); await api.rpc('rider', 'rider_register', p); await refresh(); },
     profile: async () => { await api.rpc('rider', 'rider_register', profile()); await refresh(); },
-    rpro: () => act('rider', 'rider_update_profile', { p_upi: val('rp-upi'), p_bike: val('rp-bike'), p_dl: val('rp-dl') }, 'প্রোফাইল ও UPI সেভ হয়েছে!'),
+    rpro: async () => {
+      const args = {
+        p_name: optVal('rp-name'), p_vehicle: optVal('rp-veh'),
+        p_upi: optVal('rp-upi'), p_bike: optVal('rp-bike'), p_dl: optVal('rp-dl'),
+        p_email: optVal('rp-email'), p_dob: optVal('rp-dob'), p_address: optVal('rp-addr'), p_emergency: optVal('rp-emg')
+      };
+      if (S.riderPhotoDraft !== undefined) args.p_photo = S.riderPhotoDraft;
+      const out = await act('rider', 'rider_request_profile_update', args, 'পরিবর্তন অনুরোধ অ্যাডমিনের কাছে পাঠানো হয়েছে!');
+      if (out) S.riderPhotoDraft = undefined;
+    },
+    'rpro-reject': form => act('admin', 'admin_review_rider_profile', { p_rider: form.dataset.id, p_approve: false, p_reason: optVal('rj-why') || null }, 'অনুরোধ বাতিল করা হয়েছে'),
     comm: form => act('admin', 'admin_record_commission', { p_rider: form.dataset.id, p_amount: Math.round(Number(val('cm-amt'))), p_note: val('cm-note') }, 'কমিশন জমা রেকর্ড হয়েছে!'),
     start: async form => { const id = form.dataset.id; await act('rider', 'rider_start', { p_id: id, p_otp: val('otp-' + id) }); },
     campaign: form => act('admin', 'admin_save_campaign', {
@@ -725,6 +817,12 @@
     settings: () => act('admin', 'admin_save_settings', { p_base_fare: Math.round(Number(val('c-bf'))), p_base_km: Number(val('c-bk')), p_per_km: Number(val('c-pk')), p_max_km: Number(val('c-mk')), p_commission: Number(val('c-cm')), p_phone: val('c-ph'), p_auto: $('#c-auto').checked, p_radius: Number(val('c-rad')) }, 'সেটিং সেভ হলো')
   });
   document.addEventListener('input', e => { if (e.target.id === 'e-km' && e.target.value !== '') $('#e-fare').value = fareFor(Number(e.target.value) || 0); if (e.target.id === 'people-q') { S.peopleQ = e.target.value; render(); } });
+  document.addEventListener('change', async e => {
+    if (e.target.id === 'rp-photo' && e.target.files && e.target.files[0]) {
+      try { S.riderPhotoDraft = await compressImage(e.target.files[0], 160); toast('ছবি সিলেক্ট হয়েছে — পরিবর্তন অনুরোধ পাঠান বাটনে চাপুন'); render(); }
+      catch (err) { toast(msg(err)); }
+    }
+  });
   window.addEventListener('hashchange', () => { if (route() !== 'rider') gpsSync(false); });
 
 })();
