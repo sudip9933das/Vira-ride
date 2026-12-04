@@ -64,6 +64,8 @@
       ${b.rider_id ? `<p class="note">রাইডার: <b>${esc(riderName(b.rider_id))}</b>${b.arrived_at && b.status === 'accepted' ? ' · পিকআপে পৌঁছেছেন' : ''}${b.rating ? ' · ' + '★'.repeat(b.rating) : ''}</p>` : ''}
       ${b.skips && waiting ? `<p class="note warn">${esc(b.skips)} জন রাইডার নেননি</p>` : ''}
       ${open && b.status !== 'started' ? `<p class="note">OTP: <b>${esc(b.otp)}</b> (ফোন বুকিং হলে কাস্টমারকে জানান)</p>` : ''}
+      ${open && b.service_type === 'parcel' && b.delivery_otp ? `<div class="reqbox" style="margin:6px 0"><b>🔐 সিক্রেট Delivery OTP: ${esc(b.delivery_otp)}</b>${b.receiver_phone ? ` <a class="pill solid" style="margin-left:6px" ${ext} href="${wa(b.receiver_phone, `📦 আপনার নামে একটি VIRA পার্সেল আসছে (${b.code})।\nআপনার সিক্রেট Delivery OTP: ${b.delivery_otp}\nরাইডার পার্সেল নিয়ে এলে তবেই এই OTP দেবেন।`)}">📲 রিসিভারকে WhatsApp</a>` : ''}</div>` : ''}
+      ${b.pod_photo ? `<button type="button" class="pill" style="margin:6px 0" data-act="admin-pod" data-id="${id}">📸 ডেলিভারি প্রুফ ছবি দেখুন</button>` : ''}
       ${waiting ? `<button class="btn big" data-act="broadcast" data-id="${id}">${b.status === 'new' ? 'সব রাইডারকে পাঠান' : 'আবার সবাইকে পাঠান'}</button>` : ''}
       ${open ? `<div class="acts">${b.status !== 'started' ? `<button data-act="pick" data-id="${id}">${b.rider_id ? 'রাইডার বদলান' : 'রাইডার বাছুন'}</button>` : ''}<button data-act="fare-edit" data-id="${id}">ভাড়া</button><a ${ext} href="${wa('', rideMsg(b))}">শেয়ার</a>
         ${['accepted', 'started'].includes(b.status) ? `<button class="yes" data-act="done-ask" data-id="${id}">শেষ</button>` : ''}<button class="red" data-act="acancel-ask" data-id="${id}">বাতিল</button></div>` : ''}</article>`;
@@ -407,6 +409,7 @@
           <label>অতিরিক্ত ওয়েটিং (₹/মিনিট)<input id="pr-wpm" data-keep type="number" min="0" max="100" value="${esc(s.wait_per_min ?? 2)}" required></label>
         </div>
         <label>স্মার্ট ডিসপ্যাচ রেডিয়াস (km — কাছের রাইডারকে প্রথম ২০ সেকেন্ড অগ্রাধিকার)<input id="pr-dkm" data-keep type="number" step="0.5" min="0.5" max="50" value="${esc(s.dispatch_radius_km ?? 5)}" required></label>
+        <label>ডেলিভারি প্রুফ (PoD) ছবির মেয়াদ (দিন — এরপর অটো ডিলিট হবে)<input id="pr-pod" data-keep type="number" min="1" max="90" step="1" value="${esc(s.pod_expiry_days ?? 7)}" required></label>
         <button class="btn big">নাইট ও ডিসপ্যাচ সেটিং সেভ করুন</button></form>
       <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button class="editbtn" data-act="place-edit" data-id="${i}">এডিট</button><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
         <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button></div>
@@ -522,7 +525,12 @@
       ${qrChips}${waitBox}
       ${trip(b)}${b.note ? `<p class="note">নোট: ${esc(b.note)}</p>` : ''}${b.scheduled_at ? `<p class="note warn">${icon('clock')} ${when(b.scheduled_at)}</p>` : ''}${meta(b)}${b.wait_charge > 0 ? `<p class="note warn">⏱️ অতিরিক্ত ওয়েটিং চার্জ (+${money(b.wait_charge)}) ভাড়ায় যোগ হয়েছে</p>` : ''}
       <a class="btn dark" ${ext} href="${directions(b, k)}">${icon('go')} ${on ? 'গন্তব্যে' : 'পিকআপে'} ন্যাভিগেশন</a>
-      ${on ? `<p class="center bigfare">কাস্টমার থেকে নিন <b>${money(b.fare)}</b></p>${qrBtn}<div class="row"><button class="btn grow" data-act="finish" data-id="${id}" data-n="cash">ক্যাশ পেয়েছি</button><button class="btn grow" data-act="finish" data-id="${id}" data-n="upi">UPI পেয়েছি</button></div>`
+      ${on ? `<p class="center bigfare">কাস্টমার থেকে নিন <b>${money(b.fare)}</b></p>${qrBtn}${b.service_type === 'parcel' ? `<div class="reqbox" style="margin:8px 0"><h4>📦 পার্সেল ডেলিভারি ভেরিফিকেশন</h4>
+          <label>রিসিভারের ৪ সংখ্যার সিক্রেট Delivery OTP<input id="dotp-${id}" data-keep inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="রিসিভারের OTP লিখুন"></label>
+          <div class="center">${S.podDraft && S.podDraft[b.id] ? `<img class="pod-thumb" src="${esc(S.podDraft[b.id])}" alt="PoD">` : ''}
+            <label class="photo-pick">📸 ${S.podDraft && S.podDraft[b.id] ? 'ছবি বদলান' : 'ডেলিভারি প্রুফ ছবি তুলুন (বাধ্যতামূলক)'}<input type="file" accept="image/*" capture="environment" data-pod="${id}" hidden></label>
+          </div>
+          <div class="row"><button class="btn grow" data-act="finish-parcel" data-id="${id}" data-n="cash">ক্যাশ · ডেলিভারি শেষ</button><button class="btn grow" data-act="finish-parcel" data-id="${id}" data-n="upi">UPI · ডেলিভারি শেষ</button></div></div>` : `<div class="row"><button class="btn grow" data-act="finish" data-id="${id}" data-n="cash">ক্যাশ পেয়েছি</button><button class="btn grow" data-act="finish" data-id="${id}" data-n="upi">UPI পেয়েছি</button></div>`}`
         : `${b.arrived_at ? '' : `<button class="btn big" data-act="arrived" data-id="${id}">পিকআপে পৌঁছে গেছি</button>`}<form class="otpform" data-form="start" data-id="${id}"><input id="otp-${id}" data-keep inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="OTP" aria-label="কাস্টমারের OTP"><button class="btn">রাইড শুরু</button></form>
         <button class="link red" data-act="release-ask" data-id="${id}">এই রাইড ছেড়ে দিন</button>`}
       <button class="btn danger big" data-act="sos">${icon('alert')} SOS</button></article>`;
@@ -860,7 +868,19 @@
     arrived: id => act('rider', 'rider_arrived', { p_id: id }, 'কাস্টমারকে জানানো হলো'),
     'release-ask': id => confirmBox('রাইড ছেড়ে দেবেন? অ্যাডমিন অন্য কাউকে পাঠাবেন।', 'ছেড়ে দিন', 'release', id),
     release: id => act('rider', 'rider_release', { p_id: id }),
-    finish: async (id, el) => { const o = await act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n }, 'রাইড শেষ!'); if (o && V.sfx) V.sfx('done'); return o; }
+    'admin-pod': id => {
+      const b = findB(id); if (!b || !b.pod_photo) return;
+      modal(`<h3>📸 ডেলিভারি প্রুফ (${esc(b.code)})</h3><img class="pod-thumb" style="max-height:60dvh" src="${esc(b.pod_photo)}" alt="Delivery Proof">${b.pod_expires_at ? `<p class="hint center">এই ছবিটি ${when(b.pod_expires_at)} এর পর অটোমেটিক ডিলিট হবে।</p>` : ''}<button class="btn big" data-act="close">বন্ধ করুন</button>`);
+    },
+    'finish-parcel': async (id, el) => {
+      const otp = optVal('dotp-' + id), photo = S.podDraft && S.podDraft[id];
+      if (!/^[0-9]{4}$/.test(otp)) { toast('রিসিভারের ৪ সংখ্যার সঠিক Delivery OTP দিন'); return; }
+      if (!photo) { toast('পার্সেল ডেলিভারির প্রমাণ ছবি (Photo) তুলুন'); return; }
+      const o = await act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n, p_delivery_otp: otp, p_pod_photo: photo }, 'পার্সেল ডেলিভারি সম্পন্ন হয়েছে!');
+      if (o && o.ok !== false) { if (S.podDraft) delete S.podDraft[id]; if (V.sfx) V.sfx('done'); }
+      return o;
+    },
+    finish: async (id, el) => { const o = await act('rider', 'rider_complete', { p_id: id, p_pay: el.dataset.n }, 'রাইড শেষ!'); if (o && o.ok !== false && V.sfx) V.sfx('done'); return o; }
   });
 
   const optVal = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
@@ -911,7 +931,7 @@
       p_night_on: $('#pr-non').checked, p_night_start: Math.round(Number(val('pr-nst'))),
       p_night_end: Math.round(Number(val('pr-nen'))), p_night_type: val('pr-nt'),
       p_night_val: Math.round(Number(val('pr-nv'))), p_free_wait: Math.round(Number(val('pr-fw'))),
-      p_wait_per_min: Math.round(Number(val('pr-wpm'))), p_dispatch_km: Number(val('pr-dkm'))
+      p_wait_per_min: Math.round(Number(val('pr-wpm'))), p_dispatch_km: Number(val('pr-dkm')), p_pod_days: Math.round(Number(val('pr-pod'))) || 7
     }, 'নাইট ও স্মার্ট ডিসপ্যাচ সেটিং সেভ হয়েছে!'),
     tkreply: form => act('admin', 'admin_reply_ticket', { p_id: form.dataset.id, p_status: val('tk-st'), p_reply: val('tk-ans') }, 'উত্তর পাঠানো হয়েছে!'),
     rsupport: async () => {
@@ -925,6 +945,12 @@
   });
   document.addEventListener('input', e => { if (e.target.id === 'e-km' && e.target.value !== '') $('#e-fare').value = fareFor(Number(e.target.value) || 0); if (e.target.id === 'people-q') { S.peopleQ = e.target.value; render(); } });
   document.addEventListener('change', async e => {
+    const podId = e.target.dataset && e.target.dataset.pod;
+    if (podId && e.target.files && e.target.files[0]) {
+      try { S.podDraft = S.podDraft || {}; S.podDraft[podId] = await compressImage(e.target.files[0], 480); toast('ডেলিভারি প্রুফ ছবি যুক্ত হয়েছে!'); render(); }
+      catch (err) { toast(msg(err)); }
+      return;
+    }
     if (e.target.id === 'rp-photo' && e.target.files && e.target.files[0]) {
       try { S.riderPhotoDraft = await compressImage(e.target.files[0], 160); toast('ছবি সিলেক্ট হয়েছে — পরিবর্তন অনুরোধ পাঠান বাটনে চাপুন'); render(); }
       catch (err) { toast(msg(err)); }

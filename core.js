@@ -9,7 +9,7 @@
   const kmText = k => k < 1 ? Math.round(k * 1000) + ' m' : k.toFixed(1) + ' km';
   const OPEN = ['new', 'forwarded', 'accepted', 'started'];
   const APP = window.VIRA_APP || 'customer';
-  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'support', 'settings', 'terms'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
+  const APP_ROUTES = { customer: ['book', 'search', 'pin', 'quote', 'rides', 'fare', 'safety', 'contact', 'support', 'settings', 'terms', 'receive'], rider: ['rider'], admin: ['admin', 'search', 'pin', 'quote'] };
   const APP_HOME = { customer: 'book', rider: 'rider', admin: 'admin' }[APP] || 'book';
   const ROUTES = APP_ROUTES[APP] || APP_ROUTES.customer;
 
@@ -40,7 +40,7 @@
     confirm_email: 'ইমেল কনফার্ম করতে হবে। (অ্যাডমিন: Supabase-এ "Confirm email" বন্ধ করুন)',
     'Invalid login credentials': 'ইমেল বা পাসওয়ার্ড ভুল', 'User already registered': 'এই ইমেলে আগেই অ্যাকাউন্ট আছে, লগইন করুন',
     network: 'ইন্টারনেট সমস্যা। আবার চেষ্টা করুন।', taken: 'এই রাইড আর নেই (অন্য কেউ নিয়েছে)', busy: 'আগের রাইড শেষ করুন', offline: 'আগে অনলাইন হন',
-    wrong_otp: 'OTP ভুল', locked: '৫ বার ভুল OTP। অ্যাডমিনকে কল করুন।',
+    wrong_otp: 'OTP ভুল', wrong_delivery_otp: 'রিসিভারের Delivery OTP ভুল', missing_pod: 'পার্সেল ডেলিভারির প্রমাণ ছবি (Photo) তুলুন', locked: '৫ বার ভুল OTP। অ্যাডমিনকে কল করুন।',
     weak_pass: 'পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে', pass_mismatch: 'দুটো পাসওয়ার্ড মেলেনি', account_locked: '৫ বার ভুল পাসওয়ার্ড! নিরাপত্তার জন্য ১৫ মিনিট অ্যাকাউন্ট লক থাকবে।', old_pass_wrong: 'পুরোনো পাসওয়ার্ড ভুল', customer_exists: 'এই মোবাইল নম্বরে আগেই অ্যাকাউন্ট আছে, লগইন করুন', bad_login: 'মোবাইল নম্বর বা পাসওয়ার্ড ভুল'
   };
   const msg = e => { const m = (e && e.message) || String(e); return ERR[m] || (/fetch|network/i.test(m) ? ERR.network : m); };
@@ -70,19 +70,19 @@
   const S = {
     settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false,
       center_lat: 22.071444, center_lng: 87.336914, radius_km: 30, places: [], ref_enabled: true, ref_discount: 10, ref_min_fare: 30, ref_min_km: 2,
-      free_wait_mins: 5, wait_per_min: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5 },
+      free_wait_mins: 5, wait_per_min: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5, pod_expiry_days: 7 },
     error: '', seen: null, lastRing: 0, authed: {}, admin: null, adminVer: null, rider: null, rides: [], ads: []
   };
 
   /* ---------- helpers ---------- */
-  const route = () => { const h = location.hash.slice(1); return ROUTES.includes(h) ? h : APP_HOME; };
+  const route = () => { const h = location.hash.slice(1).split('?')[0]; return ROUTES.includes(h) ? h : APP_HOME; };
   const go = (h, replace) => { if (route() === h) return render(); if (replace) location.replace('#' + h); else location.hash = h; };
   const fareFor = km => { const s = S.settings; return km <= s.base_km ? s.base_fare : Math.max(s.base_fare, Math.round(km * s.per_km)); };
   function nightCharge(rawFare, whenTs) {
     const s = S.settings;
     if (!s || !s.night_enabled || !(Number(s.night_val) > 0)) return 0;
     const d = whenTs ? new Date(whenTs) : new Date();
-    const istHr = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(d)) % 24;
+    const istHr = new Date(d.getTime() + 330 * 60000).getUTCHours();
     const st = Number(s.night_start ?? 22), en = Number(s.night_end ?? 5);
     const isNight = st === en ? false : st > en ? (istHr >= st || istHr < en) : (istHr >= st && istHr < en);
     if (!isNight) return 0;

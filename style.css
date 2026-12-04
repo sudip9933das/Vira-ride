@@ -463,3 +463,5 @@ body.dark .optbox summary { color: #60A5FA; }
 .policy-card h3 { font-size: 15px; margin: 0 0 6px; }
 .policy-card p, .policy-card li { font-size: 13px; color: var(--mut); line-height: 1.55; }
 .policy-card ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+/* v32: Proof of Delivery Photo Thumbnail */
+.pod-thumb { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; border: 1.5px solid var(--line); margin: 8px 0; }

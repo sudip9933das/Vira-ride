@@ -83,7 +83,7 @@
     function seed() {
       const s = {
         rev: 1, seq: 1001,
-        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, wait_per_min: 2, ref_enabled: true, ref_discount: 10, ref_min_fare: 30, ref_min_km: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5,
+        settings: { base_fare: 20, base_km: 2, per_km: 8, max_km: 30, commission_pct: 15, phone: '9332773228', auto_forward: false, daily_target: 10, daily_bonus: 100, free_wait_mins: 5, wait_per_min: 2, ref_enabled: true, ref_discount: 10, ref_min_fare: 30, ref_min_km: 2, night_enabled: false, night_start: 22, night_end: 5, night_type: 'percent', night_val: 20, dispatch_radius_km: 5, pod_expiry_days: 7,
           center_lat: 22.071444, center_lng: 87.336914, radius_km: 30,
           places: [{ n: 'বেলদা স্টেশন', lat: 22.071444, lng: 87.336914 }, { n: 'বেলদা কলেজ', lat: 22.0753023, lng: 87.3296615 }] },
         locations: {},
@@ -542,7 +542,7 @@
       if (!r || !r.approved || r.blocked) fail('not_approved');
       return r;
     }
-    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'validate_promo', 'customer_profile', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
+    const READ = ['get_settings', 'get_campaigns', 'my_tickets', 'validate_promo', 'receiver_parcel_view', 'customer_profile', 'track_booking', 'app_role', 'admin_version', 'admin_data', 'admin_user_history', 'admin_locations', 'rider_home'];
     const QUIET = ['rider_ping', 'campaign_hit']; // admin-এর list বারবার refresh না করার জন্য
     return {
       mode: 'demo',
