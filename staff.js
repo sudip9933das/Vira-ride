@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const V = window.V, { api, DEMO, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage, toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn } = V;
-  Object.assign(S, { adminTab: 'bookings', filter: 'live', peopleTab: 'customers', peopleQ: '', repTab: 'report', riderTab: 'rides', riderAuth: 'login', locations: [], locAt: 0, preview: null });
+  Object.assign(S, { adminTab: 'bookings', filter: 'live', peopleTab: 'customers', peopleQ: '', placeQ: '', placePage: 0, repTab: 'report', riderTab: 'rides', riderAuth: 'login', locations: [], locAt: 0, preview: null });
 
   const today = d => d && new Date(d).toDateString() === new Date().toDateString();
   const sum = (a, k) => a.reduce((t, x) => t + (Number(x[k]) || 0), 0);
@@ -412,8 +412,33 @@
         <label>স্মার্ট ডিসপ্যাচ রেডিয়াস (km — কাছের রাইডারকে প্রথম ২০ সেকেন্ড অগ্রাধিকার)<input id="pr-dkm" data-keep type="number" step="0.5" min="0.5" max="50" value="${esc(s.dispatch_radius_km ?? 5)}" required></label>
         <label>ডেলিভারি প্রুফ (PoD) ছবির মেয়াদ (দিন — এরপর অটো ডিলিট হবে)<input id="pr-pod" data-keep type="number" min="1" max="90" step="1" value="${esc(s.pod_expiry_days ?? 7)}" required></label>
         <button class="btn big">নাইট ও ডিসপ্যাচ সেটিং সেভ করুন</button></form>
-      <h2>জনপ্রিয় জায়গা (ম্যাপ পিন)</h2><div class="card">${places.map((p, i) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button class="editbtn" data-act="place-edit" data-id="${i}">এডিট</button><button data-act="place-ask" data-id="${i}">মুছুন</button></div>`).join('') || '<p class="hint">কোনো জায়গা নেই।</p>'}
-        <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button></div>
+      <h2>জনপ্রিয় জায়গা (ম্যাপ পিন · ${places.length})</h2><div class="card">
+        ${places.length ? `<input id="place-q" data-keep type="search" value="${esc(S.placeQ || '')}" placeholder="🔍 জায়গার নাম দিয়ে খুঁজুন…" aria-label="জায়গার নাম দিয়ে খুঁজুন" style="margin:0 0 8px">` : ''}
+        ${(() => {
+          const pq = (S.placeQ || '').trim().toLowerCase();
+          const terms = pq ? pq.split(/\s+/).filter(Boolean) : [];
+          const indexed = places.map((p, idx) => ({ p, idx })).filter(x => {
+            if (!terms.length) return true;
+            const nm = String(x.p.n || '').toLowerCase();
+            return terms.every(t => nm.includes(t));
+          });
+          const perPage = 5, totalPages = Math.max(1, Math.ceil(indexed.length / perPage));
+          const pg = Math.max(0, Math.min(S.placePage || 0, totalPages - 1));
+          const slice = indexed.slice(pg * perPage, pg * perPage + perPage);
+          const rowsHtml = slice.length
+            ? slice.map(({ p, idx }) => `<div class="placeline">${icon('pin')}<b>${esc(p.n)}</b><a ${ext} href="${mapPoint(p.lat, p.lng)}">দেখুন</a><button class="editbtn" data-act="place-edit" data-id="${idx}">এডিট</button><button data-act="place-ask" data-id="${idx}">মুছুন</button></div>`).join('')
+            : `<p class="hint center">${pq ? 'এই নামে কোনো জায়গা পাওয়া যায়নি।' : 'কোনো জায়গা নেই।'}</p>`;
+          const pagerHtml = indexed.length > perPage
+            ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 4px;padding-top:8px;border-top:1px solid var(--line)">
+                <button type="button" class="pill" data-act="place-page" data-id="${pg - 1}" ${pg <= 0 ? 'disabled' : ''}>◀ আগের</button>
+                <small style="color:var(--mut);font-weight:700">${pg + 1} / ${totalPages} (${indexed.length})</small>
+                <button type="button" class="pill" data-act="place-page" data-id="${pg + 1}" ${pg >= totalPages - 1 ? 'disabled' : ''}>পরের ▶</button>
+              </div>`
+            : '';
+          return rowsHtml + pagerHtml;
+        })()}
+        <button class="btn big" data-act="place-add">＋ ম্যাপে পিন বসিয়ে জায়গা যোগ করুন</button>
+        <button class="btn dark big" data-act="place-bulk">📥 ফাইল আপলোড (Excel / CSV / PDF)</button></div>
       <p class="note pad">${V.geo.trial ? '⚠️ ম্যাপ এখন পরীক্ষামূলক ফ্রি সার্ভারে চলছে। ব্যবসা শুরুর আগে config.js-এ Geoapify key বসান।' : '✓ ম্যাপ Geoapify key দিয়ে চলছে।'}</p>
       <div class="row pad">${alertBtn()}<button class="btn ghost" data-act="logout">লগআউট</button></div>
       ${DEMO ? '<button class="btn ghost pad" data-act="reset">ডেমো ডেটা মুছে নতুন করুন</button>' : ''}`);
@@ -434,6 +459,106 @@
     if (S.adminTab === 'map' && Date.now() - S.locAt > 8000) { S.locations = await api.rpc('admin', 'admin_locations') || []; S.locAt = Date.now(); }
     watch(S.admin.bookings.filter(b => b.status === 'new').map(b => b.id), 'নতুন বুকিং এসেছে!');
   } };
+
+  function loadExtScript(url, check) {
+    if (check()) return Promise.resolve();
+    return new Promise((ok, no) => {
+      const s = document.createElement('script'); s.src = url;
+      s.onload = () => check() ? ok() : no(new Error('লাইব্রেরি লোড হয়নি'));
+      s.onerror = () => no(new Error('ইন্টারনেট সংযোগ পরীক্ষা করুন'));
+      document.head.appendChild(s);
+    });
+  }
+  function parsePlacesRows(rows) {
+    const out = [], seen = new Set();
+    const pushIfValid = (name, lat, lng) => {
+      const n = String(name || '').replace(/^["']|["']$/g, '').trim().slice(0, 60);
+      const la = Number(lat), ln = Number(lng);
+      if (!n || !Number.isFinite(la) || !Number.isFinite(ln)) return;
+      if (Math.abs(la) > 90 || Math.abs(ln) > 180 || (la === 0 && ln === 0)) return;
+      const key = n.toLowerCase() + '|' + la.toFixed(5) + '|' + ln.toFixed(5);
+      if (seen.has(key)) return;
+      seen.add(key); out.push({ n, lat: Number(la.toFixed(6)), lng: Number(ln.toFixed(6)) });
+    };
+    rows.forEach(r => {
+      if (!Array.isArray(r) || !r.length) return;
+      const cells = r.map(x => String(x ?? '').trim()).filter(x => x !== '');
+      if (cells.length < 2) return;
+      // Skip header rows
+      if (/^(name|place|location|area|নাম|জায়গা)$/i.test(cells[0]) && /(lat|lng|lon|coord)/i.test(cells.join(' '))) return;
+      if (cells.length >= 3 && !Number.isNaN(Number(cells[1])) && !Number.isNaN(Number(cells[2]))) {
+        return pushIfValid(cells[0], cells[1], cells[2]);
+      }
+      // Handle Name + "lat, lng" in 2nd cell or any line containing two decimal coords
+      const line = cells.join(' ');
+      const m = line.match(/(-?\d{1,2}\.\d{3,})[\s,;:/]+(-?\d{1,3}\.\d{3,})/);
+      if (m) {
+        const namePart = line.slice(0, m.index).replace(/[,;:|\-]+$/, '').trim() || line.slice(m.index + m[0].length).replace(/^[,;:|\-]+/, '').trim();
+        if (namePart) pushIfValid(namePart, m[1], m[2]);
+      }
+    });
+    return out;
+  }
+  function parseCsvText(txt) {
+    return String(txt || '').split(/\r?\n/).map(line => {
+      const cells = []; let cur = '', q = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+        else if ((ch === ',' || ch === '\t') && !q) { cells.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      cells.push(cur); return cells;
+    });
+  }
+  async function parsePlacesFile(file) {
+    const nm = (file.name || '').toLowerCase();
+    if (/\.(xlsx|xls)$/i.test(nm)) {
+      await loadExtScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', () => !!window.XLSX);
+      const buf = await file.arrayBuffer();
+      const wb = window.XLSX.read(buf, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      return parsePlacesRows(rows);
+    }
+    if (/\.pdf$/i.test(nm)) {
+      await loadExtScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => !!window.pdfjsLib);
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+      const buf = await file.arrayBuffer();
+      const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const lines = [];
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const tc = await page.getTextContent();
+        const byY = {};
+        tc.items.forEach(it => {
+          const y = Math.round((it.transform && it.transform[5]) || 0);
+          (byY[y] = byY[y] || []).push(it.str);
+        });
+        Object.keys(byY).sort((a, b) => Number(b) - Number(a)).forEach(y => lines.push([byY[y].join(' ')]));
+      }
+      return parsePlacesRows(lines);
+    }
+    const text = await file.text();
+    return parsePlacesRows(parseCsvText(text));
+  }
+  function openBulkPlacesModal() {
+    const items = S.bulkPlaces || [];
+    const prev = items.length
+      ? `<div class="warn" style="margin:8px 0">✅ <b>${items.length}টি বৈধ জায়গা পাওয়া গেছে</b></div>
+         <div style="max-height:190px;overflow-y:auto;border:1.5px solid var(--line);border-radius:12px;padding:6px 10px;margin:8px 0;font-size:12px">
+           ${items.slice(0, 60).map((x, i) => `<div class="placeline" style="padding:5px 0"><span>${i + 1}. <b>${esc(x.n)}</b></span><small style="color:var(--mut)">${x.lat.toFixed(5)}, ${x.lng.toFixed(5)}</small></div>`).join('')}
+           ${items.length > 60 ? `<p class="hint center">… এবং আরও ${items.length - 60}টি জায়গা</p>` : ''}
+         </div>
+         <div class="row"><button class="btn grow" data-act="bulk-save" data-id="merge">আগেরগুলোর সাথে যোগ করুন</button><button class="btn danger" data-act="bulk-save" data-id="replace">সব রিপ্লেস</button></div>`
+      : '';
+    modal(`<h3>📥 বাল্ক ম্যাপ পিন আপলোড</h3>
+      <p class="hint" style="margin-top:0">Excel (.xlsx/.xls), CSV বা PDF ফাইল আপলোড করুন। প্রতিটি লাইনে <b>নাম, Latitude, Longitude</b> থাকলেই অটোমেটিক সেভ হয়ে যাবে।</p>
+      <button type="button" class="btn ghost big" data-act="bulk-sample" style="margin-bottom:8px">📄 স্যাম্পল ফাইল ডাউনলোড (CSV / Excel)</button>
+      <label class="photo-pick" style="display:flex;justify-content:center;padding:12px;border-radius:14px;width:100%">📂 Excel / CSV / PDF ফাইল বেছে নিন<input id="bulk-places-file" type="file" accept=".csv,.xlsx,.xls,.pdf,.txt" hidden></label>
+      ${prev}
+      <button type="button" class="btn ghost big" data-act="close">বন্ধ করুন</button>`);
+  }
 
   V.savePlace = async p => {
     const name = ($('#pinlabel').value.trim() || p.name).slice(0, 60);
@@ -832,7 +957,32 @@
     },
     phonebook: () => V.startPhone(),
     'place-add': () => V.openPin('place'),
-    'place-edit': id => { const pl = S.admin && S.admin.settings.places[Number(id)]; if (!pl) return; V.openPin('place', { lat: pl.lat, lng: pl.lng, name: pl.n, idx: Number(id) }); },
+    'place-page': id => { S.placePage = Math.max(0, Number(id) || 0); render(); },
+        'place-bulk': () => { S.bulkPlaces = []; openBulkPlacesModal(); },
+    'bulk-sample': () => {
+      downloadCsv('VIRA_Popular_Places_Sample.csv', [
+        ['Name', 'Latitude', 'Longitude'],
+        ['Belda Station', '22.071444', '87.336914'],
+        ['Belda College', '22.075302', '87.329662'],
+        ['Belda Hospital', '22.078500', '87.332100']
+      ]);
+    },
+    'bulk-save': async mode => {
+      const items = S.bulkPlaces || [];
+      if (!items.length) { toast('আগে একটি ফাইল আপলোড করুন'); return; }
+      let nextList;
+      if (mode === 'replace') {
+        nextList = items.slice(0, 1000);
+      } else {
+        const cur = ((S.admin && S.admin.settings.places) || S.settings.places || []).slice();
+        const exists = new Set(cur.map(x => String(x.n || '').trim().toLowerCase()));
+        items.forEach(x => { if (!exists.has(x.n.toLowerCase())) { cur.push(x); exists.add(x.n.toLowerCase()); } });
+        nextList = cur.slice(0, 1000);
+      }
+      await act('admin', 'admin_save_places', { p_places: nextList }, `${items.length}টি জায়গা ম্যাপ পিনে সেভ হয়েছে!`);
+      S.bulkPlaces = [];
+    },
+        'place-edit': id => { const pl = S.admin && S.admin.settings.places[Number(id)]; if (!pl) return; V.openPin('place', { lat: pl.lat, lng: pl.lng, name: pl.n, idx: Number(id) }); },
     'rpro-approve': id => act('admin', 'admin_review_rider_profile', { p_rider: id, p_approve: true, p_reason: null }, 'রাইডারের প্রোফাইল / KYC অনুমোদন ও আপডেট হয়েছে!'),
     'rpro-reject-ask': id => modal(`<h3>পরিবর্তন অনুরোধ বাতিল করবেন?</h3><form data-form="rpro-reject" data-id="${esc(id)}"><label>বাতিলের কারণ (ঐচ্ছিক)<input id="rj-why" maxlength="160" placeholder="যেমন: ড্রাইভিং লাইসেন্স নম্বর সঠিক নয়"></label><button class="btn danger big">অনুরোধ বাতিল করুন</button></form>`),
     'place-ask': id => { const p = S.admin && S.admin.settings.places[id]; if (!p) return; confirmBox(`"${esc(p.n)}" মুছবেন?`, 'মুছুন', 'place-del', id); },
@@ -953,9 +1103,19 @@
     },
     settings: () => act('admin', 'admin_save_settings', { p_base_fare: Math.round(Number(val('c-bf'))), p_base_km: Number(val('c-bk')), p_per_km: Number(val('c-pk')), p_max_km: Number(val('c-mk')), p_commission: Number(val('c-cm')), p_phone: val('c-ph'), p_auto: $('#c-auto').checked, p_radius: Number(val('c-rad')) }, 'সেটিং সেভ হলো')
   });
-  document.addEventListener('input', e => { if (e.target.id === 'e-km' && e.target.value !== '') $('#e-fare').value = fareFor(Number(e.target.value) || 0); if (e.target.id === 'people-q') { S.peopleQ = e.target.value; render(); } });
+  document.addEventListener('input', e => { if (e.target.id === 'e-km' && e.target.value !== '') $('#e-fare').value = fareFor(Number(e.target.value) || 0); if (e.target.id === 'people-q') { S.peopleQ = e.target.value; render(); } if (e.target.id === 'place-q') { S.placeQ = e.target.value; S.placePage = 0; render(); } });
   document.addEventListener('change', async e => {
-    const podId = e.target.dataset && e.target.dataset.pod;
+    if (e.target.id === 'bulk-places-file' && e.target.files && e.target.files[0]) {
+      try {
+        toast('ফাইল পড়া হচ্ছে…');
+        const parsed = await parsePlacesFile(e.target.files[0]);
+        if (!parsed.length) { toast('কোনো বৈধ Name, Latitude, Longitude পাওয়া যায়নি'); return; }
+        S.bulkPlaces = parsed; openBulkPlacesModal();
+        toast(`${parsed.length}টি জায়গা পাওয়া গেছে!`);
+      } catch (err) { toast(msg(err)); }
+      return;
+    }
+        const podId = e.target.dataset && e.target.dataset.pod;
     if (podId && e.target.files && e.target.files[0]) {
       try { S.podDraft = S.podDraft || {}; S.podDraft[podId] = await compressImage(e.target.files[0], 480); toast('ডেলিভারি প্রুফ ছবি যুক্ত হয়েছে!'); render(); }
       catch (err) { toast(msg(err)); }

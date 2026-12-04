@@ -413,7 +413,7 @@
       },
       admin_locations: s => Object.entries(s.locations).map(([id, l]) => ({ id, ...l })),
       admin_save_places(s, a) {
-        if (!Array.isArray(a.p_places) || a.p_places.length > 250 || a.p_places.some(x => !String(x.n || '').trim() || typeof x.lat !== 'number' || typeof x.lng !== 'number')) fail('bad_settings');
+        if (!Array.isArray(a.p_places) || a.p_places.length > 1000 || a.p_places.some(x => !String(x.n || '').trim() || typeof x.lat !== 'number' || typeof x.lng !== 'number')) fail('bad_settings');
         s.settings.places = a.p_places.map(x => ({ n: String(x.n).trim(), lat: x.lat, lng: x.lng })); return true;
       },
       admin_forward(s, a) {
