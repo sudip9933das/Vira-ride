@@ -3,6 +3,17 @@
   'use strict';
   const V = window.V, { api, DEMO, S, $, esc, money, when, kmText, OPEN, icon, msg, route, go, fareFor, center, tel, wa, ext, nav, mapPoint, chip, trip, header, ava, compressImage, toast, modal, closeModal, confirmBox, copy, render, refresh, watch, alertBtn } = V;
   Object.assign(S, { adminTab: 'bookings', filter: 'live', peopleTab: 'customers', peopleQ: '', placeQ: '', placePage: 0, repTab: 'report', riderTab: 'rides', riderAuth: 'login', locations: [], locAt: 0, preview: null });
+  function hasLocalSession(role) {
+    try {
+      if (DEMO) return !!(V.ls && V.ls.get('vira_demo_session_' + role));
+      const raw = localStorage.getItem('vira-' + role);
+      if (!raw) return false;
+      const p = JSON.parse(raw);
+      return !!(p && (p.access_token || (p.currentSession && p.currentSession.access_token)));
+    } catch (e) { return false; }
+  }
+  if (V.APP === 'admin' && hasLocalSession('admin')) S.authed.admin = true;
+  if (V.APP === 'rider' && hasLocalSession('rider')) S.authed.rider = true;
 
   const today = d => d && new Date(d).toDateString() === new Date().toDateString();
   const sum = (a, k) => a.reduce((t, x) => t + (Number(x[k]) || 0), 0);
@@ -10,8 +21,11 @@
   const appIcon = () => V.APP === 'admin' ? 'icon-admin-192.png' : 'icon-rider-192.png';
   const head = (title, right) => `<div class="shead"><img src="${appIcon()}" alt="VIRA"><h1>${title}</h1>${right || ''}</div>`;
   const page = (title, body, right) => ({ html: `<div class="page">${head(title, right)}${body}</div>` });
-  const loading = title => page(title, `<div class="empty"><p>${S.error ? esc(S.error) : 'লোড হচ্ছে…'}</p>${S.error && !DEMO ? '<button class="btn ghost" data-act="logout">লগআউট</button>' : ''}</div>`);
-  const gate = (title, body) => ({ html: `<div class="page gate"><div class="shead"><img src="${appIcon()}" alt="VIRA"><h1>${title}</h1></div><img class="glogo" src="logo.jpg" alt="VIRA Ride">${body}<div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div></div>` });
+  const appBigIcon = () => V.APP === 'admin' ? 'icon-admin-512.png' : 'icon-rider-512.png';
+  const loading = title => S.error
+    ? page(title, `<div class="empty"><p>${esc(S.error)}</p>${!DEMO ? '<button class="btn ghost" data-act="logout">লগআউট</button>' : ''}</div>`)
+    : { html: `<div class="bootload ${V.APP === 'admin' ? 'sp-admin' : 'sp-rider'}"><div class="sp-grid"></div><div class="sp-orbit"><span class="sp-r1"></span><span class="sp-r2"></span><div class="sp-logo"><img src="${appBigIcon()}" alt="VIRA"></div></div><div class="sp-tag">${V.APP === 'admin' ? 'VIRA ADMIN' : 'VIRA RIDER'}</div><div class="sp-bar"><i></i></div><p class="sp-sub">লোড হচ্ছে…</p></div>` };
+  const gate = (title, body) => ({ html: `<div class="page gate"><div class="shead"><img src="${appIcon()}" alt="VIRA"><h1>${title}</h1></div><img class="glogo" src="${appBigIcon()}" alt="VIRA">${body}<div class="card"><p class="hint" style="margin:0 0 8px">অ্যাপের ভাষা বেছে নিন</p>${V.langPicker ? V.langPicker() : ''}</div></div>` });
   const emailForm = (form, label) => `<form class="card" data-form="${form}"><label>ইমেল<input id="l-email" data-keep type="email" required autocomplete="username"></label><label>পাসওয়ার্ড<input id="l-pass" data-keep type="password" required minlength="6" autocomplete="current-password"></label><button class="btn big">${label}</button></form>`;
   const stats = list => `<div class="stats">${list.map(([v, l, hot]) => `<div class="${hot ? 'hot' : ''}"><b>${v}</b>${l}</div>`).join('')}</div>`;
   const has = (b, k) => b[k + '_lat'] != null;

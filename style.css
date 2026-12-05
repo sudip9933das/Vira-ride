@@ -482,3 +482,73 @@ body.dark .qlbtn .ic { color: var(--y); }
 .qmic:active { transform: scale(.9); }
 .qmic.listening { background: #ef4444; color: #fff; animation: micpulse 1s ease-in-out infinite; }
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 8px rgba(239,68,68,0); } }
+
+/* Futuristic Animated HUD Splash & Boot Loader for Rider & Admin (v40) */
+#splash.sp-hud, .bootload {
+  position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 20px; overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, #181c26 0%, #0b0c10 72%); color: #fff;
+}
+.bootload { z-index: 50; animation: none; }
+.sp-grid {
+  position: absolute; inset: -40%; pointer-events: none; opacity: .22;
+  background-image:
+    linear-gradient(rgba(255,212,0,.18) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,212,0,.18) 1px, transparent 1px);
+  background-size: 38px 38px;
+  transform: perspective(420px) rotateX(55deg);
+  animation: spGridMove 3.2s linear infinite;
+}
+.sp-admin .sp-grid {
+  background-image:
+    linear-gradient(rgba(56,189,248,.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56,189,248,.22) 1px, transparent 1px);
+}
+@keyframes spGridMove { 0% { background-position: 0 0; } 100% { background-position: 0 76px; } }
+.sp-orbit {
+  position: relative; width: 196px; height: 196px; display: grid; place-items: center;
+}
+.sp-r1, .sp-r2 {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+}
+.sp-r1 {
+  border: 2px solid transparent;
+  border-top-color: #FFD400; border-right-color: rgba(255,212,0,.45);
+  box-shadow: 0 0 22px rgba(255,212,0,.28);
+  animation: spSpin 1.6s linear infinite;
+}
+.sp-r2 {
+  inset: 11px; border: 1.5px dashed rgba(255,212,0,.42);
+  animation: spSpinRev 2.6s linear infinite;
+}
+.sp-admin .sp-r1 {
+  border-top-color: #38BDF8; border-right-color: rgba(255,212,0,.75);
+  box-shadow: 0 0 24px rgba(56,189,248,.35);
+}
+.sp-admin .sp-r2 { border-color: rgba(56,189,248,.45); }
+@keyframes spSpin { to { transform: rotate(360deg); } }
+@keyframes spSpinRev { to { transform: rotate(-360deg); } }
+.sp-hud .sp-logo, .bootload .sp-logo {
+  position: relative; width: 132px; height: 132px; border-radius: 28px; overflow: hidden;
+  display: grid; place-items: center; animation: spPop .68s cubic-bezier(.22, 1, .36, 1) both;
+  box-shadow: 0 14px 40px rgba(0,0,0,.65), 0 0 0 1.5px rgba(255,212,0,.4);
+}
+.sp-admin .sp-logo { box-shadow: 0 14px 40px rgba(0,0,0,.65), 0 0 0 1.5px rgba(56,189,248,.48); }
+.sp-hud .sp-logo img, .bootload .sp-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 28px; }
+.sp-hud .sp-logo::after, .bootload .sp-logo::after {
+  content: ''; position: absolute; inset: -40%;
+  background: linear-gradient(120deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%);
+  transform: translateX(-120%); animation: spSweep 1.35s ease-in-out infinite;
+}
+@keyframes spSweep { 0% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+.sp-tag {
+  position: relative; font: 800 13px/1 'Plus Jakarta Sans', system-ui, sans-serif;
+  letter-spacing: .24em; color: #FFD400; text-shadow: 0 0 14px rgba(255,212,0,.45);
+  animation: spTagFade .7s ease .15s both;
+}
+.sp-admin .sp-tag { color: #38BDF8; text-shadow: 0 0 14px rgba(56,189,248,.5); }
+@keyframes spTagFade { from { opacity: 0; letter-spacing: .38em; } to { opacity: 1; letter-spacing: .24em; } }
+.bootload .sp-bar { width: 124px; height: 3.5px; border-radius: 99px; background: rgba(255,255,255,.14); overflow: hidden; }
+.bootload .sp-bar i, .sp-hud .sp-bar i { display: block; height: 100%; width: 46%; border-radius: 99px; background: linear-gradient(90deg, transparent, #FFD400, #fff); animation: spSlide 1s ease-in-out infinite; }
+.sp-admin .sp-bar i { background: linear-gradient(90deg, transparent, #38BDF8, #FFD400); }
+.sp-sub { position: relative; font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.62); margin-top: -6px; }
