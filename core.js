@@ -531,7 +531,7 @@
     document.addEventListener('change', e => { if (e.target.id === 'vol-rng') playTune(); });
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* not allowed here */ }
     entered(); render();
-    const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 420); }, 950);
+    const sp = $('#splash'); if (sp) setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 380); }, 1350);
     api.rpc('customer', 'get_settings').then(s => { if (s) { S.settings = s; V.map.refit(); render(); } }).catch(e => toast(msg(e)));
     if (APP === 'customer' || APP === 'rider') V.ads.load(APP).then(() => { render(); setTimeout(() => { if ((APP === 'customer' && route() === 'book') || (APP === 'rider' && S.rider && S.rider.me)) V.ads.showPopup(); }, 800); });
     if (api.subscribe && !DEMO) {

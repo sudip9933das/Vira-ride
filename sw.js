@@ -1,5 +1,5 @@
 /* আগে internet থেকে নেবে, না পেলে cache থেকে + ব্যাকগ্রাউন্ড Web Push */
-const CACHE = 'vira-map-v36';
+const CACHE = 'vira-map-v37';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
