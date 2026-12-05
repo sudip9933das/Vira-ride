@@ -95,13 +95,49 @@
       return out.slice(0, 10);
     },
     async reverse(lat, lng) {
-      let p;
+      // 1. Prioritize Admin's custom Map Pins if pin is within 180 meters
+      const custom = (V.S && V.S.settings && V.S.settings.places) || [];
+      let best = null, bestD = 0.18;
+      for (const cp of custom) {
+        if (!cp || cp.lat == null || cp.lng == null) continue;
+        const d = V.straightKm({ lat, lng }, { lat: Number(cp.lat), lng: Number(cp.lng) });
+        if (d < bestD) { bestD = d; best = cp; }
+      }
+      if (best) {
+        return { name: best.n, sub: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
+      }
+
+      // 2. Reverse geocode with strict 150m radius guard so faraway schools/POIs (like Belda Gangadhar Academy) don't hijack surrounding areas
+      let p = null;
       if (KEY) {
         const j = await getJSON(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&format=json&apiKey=${enc(KEY)}`);
-        p = j.results && j.results[0] && gaPlace(j.results[0]);
+        const r = j.results && j.results[0];
+        if (r) {
+          const dKm = r.distance != null ? (Number(r.distance) / 1000) : (r.lat != null && r.lon != null ? V.straightKm({ lat, lng }, { lat: Number(r.lat), lng: Number(r.lon) }) : 0);
+          const isPoi = !!(r.name && !r.street) || ['amenity', 'building', 'poi'].includes(r.result_type);
+          const areaName = r.suburb || r.village || r.town || r.city || r.county || r.state_district || 'বেলদা';
+          if (dKm > 0.15 && (isPoi || (r.name && r.address_line1 === r.name))) {
+            const safeName = r.street ? `${r.street}, ${areaName}` : areaName;
+            const safeSub = uniq([r.suburb, r.town || r.city || r.village, r.state_district, r.state]).filter(x => x && x !== safeName).slice(0, 3).join(', ');
+            p = { name: safeName, sub: safeSub || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+          } else {
+            p = gaPlace(r);
+          }
+        }
       } else {
         const j = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
-        p = j.features && j.features[0] && phPlace(j.features[0]);
+        const f = j.features && j.features[0];
+        if (f) {
+          const props = f.properties || {}, coords = (f.geometry && f.geometry.coordinates) || [];
+          const dKm = coords.length >= 2 ? V.straightKm({ lat, lng }, { lat: Number(coords[1]), lng: Number(coords[0]) }) : 0;
+          if (dKm > 0.15 && props.name) {
+            const areaName = props.street || props.locality || props.district || props.city || props.county || 'বেলদা';
+            const safeSub = uniq([props.locality, props.district, props.city, props.county, props.state]).filter(x => x && x !== areaName).slice(0, 3).join(', ');
+            p = { name: areaName, sub: safeSub || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+          } else {
+            p = phPlace(f);
+          }
+        }
       }
       return { name: p ? p.name : 'ম্যাপে বাছা জায়গা', sub: p ? p.sub : `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
     },

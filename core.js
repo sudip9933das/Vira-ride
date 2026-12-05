@@ -90,7 +90,7 @@
   }
   const center = () => ({ lat: S.settings.center_lat, lng: S.settings.center_lng });
   const tel = p => 'tel:+91' + esc(p);
-  const wa = (p, text) => `https://wa.me/${p ? '91' + esc(p) : ''}?text=${encodeURIComponent(text)}`;
+  const wa = (p, text) => `https://wa.me/${p ? '91' + esc(p) : ''}?text=${encodeURIComponent(tr(text))}`;
   const ext = 'target="_blank" rel="noopener"';
   const nav = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${Number(lat)},${Number(lng)}`;
   const mapPoint = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${Number(lat)},${Number(lng)}`;
@@ -256,7 +256,7 @@
     try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 500]); } catch (e) { /* ignore */ }
     try {
       if (window.Notification && Notification.permission === 'granted' && navigator.serviceWorker)
-        navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: APP === 'admin' ? 'icon-admin-192.png' : 'icon-rider-192.png', tag: 'vira', renotify: true })).catch(() => {});
+        navigator.serviceWorker.ready.then(r => r.showNotification(tr(title), { body: tr(body), icon: APP === 'admin' ? 'icon-admin-192.png' : 'icon-rider-192.png', tag: 'vira', renotify: true })).catch(() => {});
     } catch (e) { /* ignore */ }
   }
   function watch(ids, title) {

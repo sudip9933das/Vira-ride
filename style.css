@@ -470,3 +470,15 @@ body.dark .optbox summary { color: #60A5FA; }
 .policy-card ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 /* v32: Proof of Delivery Photo Thumbnail */
 .pod-thumb { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; border: 1.5px solid var(--line); margin: 8px 0; }
+
+/* Compact Search Action Row & Voice Search Mic (v39) */
+.quick-loc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 14px; }
+.qlbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink); font: 700 12.5px/1.15 inherit; cursor: pointer; white-space: nowrap; transition: transform .12s, border-color .15s; }
+.qlbtn:active { transform: scale(.97); }
+.qlbtn .ic { width: 16px; height: 16px; color: var(--ink); flex: none; }
+body.dark .qlbtn { background: var(--soft2); border-color: var(--line); color: var(--ink); }
+body.dark .qlbtn .ic { color: var(--y); }
+.qmic { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: transparent; font-size: 16px; display: inline-grid; place-items: center; cursor: pointer; transition: background .15s, transform .15s; }
+.qmic:active { transform: scale(.9); }
+.qmic.listening { background: #ef4444; color: #fff; animation: micpulse 1s ease-in-out infinite; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 8px rgba(239,68,68,0); } }

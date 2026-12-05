@@ -211,18 +211,156 @@
     }
   };
 
-  /* ---------- সার্চ (সব পপুলার প্লেস সার্চে থাকবে, খালি থাকলে টপ ৫ দেখাবে) ---------- */
+  /* ---------- স্মার্ট সার্চ ইঞ্জিন (ফাজি + বাংলা/বাংলিশ + ভয়েস + কম্প্যাক্ট লেআউট) ---------- */
+  const SEARCH_ALIASES = {
+    stn: 'station', stsn: 'station', statn: 'station', 'স্টেশন': 'station',
+    hosp: 'hospital', hsptl: 'hospital', hspl: 'hospital', 'হাসপাতাল': 'hospital',
+    clg: 'college', colg: 'college', coleg: 'college', 'কলেজ': 'college',
+    schl: 'school', skul: 'school', skl: 'school', 'স্কুল': 'school', 'বিদ্যালয়': 'school', 'একাডেমি': 'academy',
+    bazar: 'market', bazaar: 'market', bzr: 'market', mkt: 'market', mrkt: 'market', 'বাজার': 'market', 'মার্কেট': 'market',
+    bs: 'bus', 'বাস': 'bus', stnd: 'stand', 'স্ট্যান্ড': 'stand',
+    mandir: 'temple', mondir: 'temple', tample: 'temple', tmple: 'temple', 'মন্দির': 'temple',
+    masjid: 'mosque', mosjid: 'mosque', 'মসজিদ': 'mosque',
+    mor: 'more', 'মোড়': 'more', chowk: 'more', chawk: 'more', 'চক': 'more',
+    rd: 'road', rod: 'road', 'রোড': 'road',
+    rly: 'railway', rail: 'railway', 'রেল': 'railway',
+    'বেলদা': 'belda', blda: 'belda', 'দাঁতন': 'dantan', 'কেশিয়াড়ি': 'keshiary', keshiari: 'keshiary',
+    'নারায়ণগড়': 'narayangarh', 'সবং': 'sabang', 'এগরা': 'egra', 'খড়গপুর': 'kharagpur', kgp: 'kharagpur',
+    'মেদিনীপুর': 'medinipur', midnapore: 'medinipur',
+    'ব্যাংক': 'bank', 'ব্যাঙ্ক': 'bank', ps: 'police', thana: 'police', 'থানা': 'police',
+    po: 'post', 'পোস্ট': 'post', 'পাম্প': 'pump', 'ঘাট': 'ghat', 'পাড়া': 'para', 'গ্রাম': 'gram', 'হাট': 'hat',
+    bdo: 'block', 'ব্লক': 'block', 'ক্লিনিক': 'clinic', 'নার্সিং': 'nursing',
+    'বাড়ি': 'home', bari: 'home', 'অফিস': 'office', work: 'office'
+  };
+  function normSearch(s) {
+    return String(s || '').normalize('NFC').toLowerCase()
+      .replace(/[.,/\-_()|:@#!?'"`]+/g, ' ')
+      .split(/\s+/).filter(Boolean)
+      .map(w => SEARCH_ALIASES[w] || w)
+      .join(' ');
+  }
+  function looseKey(s) {
+    return s.replace(/aa+/g, 'a').replace(/ee+/g, 'i').replace(/oo+/g, 'u')
+      .replace(/ph/g, 'f').replace(/sh/g, 's').replace(/kh/g, 'k').replace(/gh/g, 'g')
+      .replace(/bh/g, 'b').replace(/dh/g, 'd').replace(/th/g, 't').replace(/ch/g, 'c');
+  }
+  function editDist(a, b, maxD) {
+    if (Math.abs(a.length - b.length) > maxD) return maxD + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        cur.push(v); if (v < rowMin) rowMin = v;
+      }
+      if (rowMin > maxD) return maxD + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function smartScore(qRaw, nameRaw) {
+    const qr = String(qRaw || '').trim().toLowerCase(), nr = String(nameRaw || '').trim().toLowerCase();
+    if (!qr || !nr) return 0;
+    if (nr === qr) return 120;
+    if (nr.startsWith(qr)) return 96;
+    const qn = normSearch(qr), nn = normSearch(nr);
+    if (!qn || !nn) return 0;
+    if (nn === qn) return 115;
+    if (nn.startsWith(qn)) return 92;
+    const nWords = nn.split(' '), qWords = qn.split(' ');
+    if (nWords.some(w => w.startsWith(qn))) return 82;
+    if (nr.includes(qr) || nn.includes(qn)) return 68;
+    const ql = looseKey(qn), nl = looseKey(nn);
+    if (nl.startsWith(ql)) return 74;
+    if (nl.includes(ql)) return 60;
+    const nlWords = nl.split(' ');
+    let matched = 0, pts = 0;
+    for (const qw of qWords) {
+      const qwl = looseKey(qw);
+      let best = 0;
+      for (let k = 0; k < nWords.length; k++) {
+        const nw = nWords[k], nwl = nlWords[k];
+        if (nw === qw || nwl === qwl) best = Math.max(best, 26);
+        else if (nw.startsWith(qw) || nwl.startsWith(qwl)) best = Math.max(best, 22);
+        else if (qw.length >= 2 && (nw.includes(qw) || nwl.includes(qwl))) best = Math.max(best, 16);
+        else if (qw.length >= 3) {
+          const maxD = qw.length >= 6 ? 2 : 1;
+          const d = Math.min(editDist(qw, nw.slice(0, qw.length + maxD), maxD), editDist(qwl, nwl.slice(0, qwl.length + maxD), maxD));
+          if (d <= maxD) best = Math.max(best, d === 1 ? 15 : 11);
+        }
+      }
+      if (best > 0) { matched++; pts += best; }
+    }
+    if (matched === qWords.length && matched > 0) return Math.min(78, 30 + pts);
+    if (qWords.length > 1 && matched >= Math.ceil(qWords.length * 0.6)) return Math.min(52, 18 + pts);
+    return 0;
+  }
+  function smartLocalSearch(q) {
+    const refPt = T.pickup || T.me || center();
+    const localHits = read('vira_place_hits', {});
+    const globalHits = {};
+    (S.topPlaces || []).forEach(x => { if (x && x.n) globalHits[x.n.toLowerCase()] = Number(x.h) || 0; });
+    const out = [];
+    const pushIf = (p, idx, kind, bonus) => {
+      const sc = smartScore(q, p.name + (p.sub ? ' ' + p.sub : ''));
+      if (sc <= 0) return;
+      const hits = (globalHits[(p.name || '').toLowerCase()] || 0) * 2 + (Number(localHits[p.name]) || 0);
+      const km = refPt && p.lat != null ? V.straightKm(refPt, p) : 10;
+      const prox = Math.max(0, 8 - km * 0.5);
+      out.push({ p, i: idx, kind, score: sc + Math.min(18, hits * 1.5) + prox + (bonus || 0) });
+    };
+    const hw = savedHomeWork();
+    if (hw.home) pushIf({ name: 'বাড়ি · ' + hw.home.name, sub: hw.home.sub || '', lat: hw.home.lat, lng: hw.home.lng }, 'home', 'hw', 10);
+    if (hw.work) pushIf({ name: 'অফিস · ' + hw.work.name, sub: hw.work.sub || '', lat: hw.work.lat, lng: hw.work.lng }, 'work', 'hw', 10);
+    saved().forEach((p, i) => pushIf(p, i, 'saved', 4));
+    read('vira_recent', []).forEach((p, i) => {
+      if (!out.some(x => V.straightKm(x.p, p) < .06)) pushIf(p, i, 'recent', 2);
+    });
+    return out.sort((a, b) => b.score - a.score).slice(0, 12);
+  }
+  let voiceRec = null;
+  function startVoice(field) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast('এই ব্রাউজারে ভয়েস সার্চ সাপোর্ট নেই'); return; }
+    try { if (voiceRec) voiceRec.abort(); } catch (e) {}
+    T.field = field;
+    const rec = voiceRec = new SR();
+    const lg = V.lang ? V.lang() : 'bn';
+    rec.lang = lg === 'en' ? 'en-IN' : lg === 'hi' ? 'hi-IN' : 'bn-IN';
+    rec.interimResults = false; rec.maxAlternatives = 1;
+    const btn = document.querySelector(`.qmic[data-id="${field}"]`);
+    if (btn) btn.classList.add('listening');
+    toast('🎤 বলুন, শোনা হচ্ছে…');
+    rec.onresult = ev => {
+      const txt = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript.trim() : '';
+      if (txt) {
+        const inp = document.getElementById('q-' + field);
+        if (inp) { inp.value = txt; inp.focus(); }
+        typed(txt);
+      }
+    };
+    rec.onerror = () => toast('ভয়েস শোনা যায়নি, আবার চেষ্টা করুন');
+    rec.onend = () => { if (btn) btn.classList.remove('listening'); voiceRec = null; };
+    try { rec.start(); } catch (e) { if (btn) btn.classList.remove('listening'); toast('ভয়েস সার্চ চালু হয়নি'); }
+  }
+  function quickLocBar() {
+    return `<div class="quick-loc"><button type="button" class="qlbtn" data-act="gps">${icon('target')}<span>বর্তমান অবস্থান</span></button><button type="button" class="qlbtn" data-act="onmap">${icon('map')}<span>ম্যাপে বেছে নিন</span></button></div>`;
+  }
   function resultsHtml() {
-    const q = T.query.trim().toLowerCase();
-    const own = q
-      ? saved().map((p, i) => ({ p, i })).filter(x => x.p.name.toLowerCase().includes(q))
-      : topFivePlaces().map(x => ({ p: x.p, i: x.idx }));
-    const recent = q ? [] : read('vira_recent', []);
-    return `<button class="place" data-act="gps"><span class="pic y">${icon('target')}</span><span><b>বর্তমান অবস্থান</b></span></button>
-      <button class="place" data-act="onmap"><span class="pic y">${icon('map')}</span><span><b>ম্যাপে বেছে নিন</b><small>পিন সরিয়ে ঠিক জায়গা দিন</small></span></button>
+    const q = T.query.trim();
+    if (q) {
+      const local = smartLocalSearch(q);
+      const online = Array.isArray(T.results) ? T.results.filter(r => !local.some(x => V.straightKm(x.p, r) < .08)) : null;
+      return `${local.length ? `<h4>সাজেশন ও জনপ্রিয় জায়গা</h4>${local.map(x => placeRow(x.p, x.i, x.kind, 'choose')).join('')}` : ''}
+        ${q.length >= 3 ? `<h4>ম্যাপের ফলাফল</h4>${T.searching ? '<p class="hint">খোঁজা হচ্ছে…</p>' : online === null ? '' : online.length ? online.map((p, i) => placeRow(p, T.results.indexOf(p), 'found', 'choose')).join('') : !local.length ? '<p class="hint">কিছু পাওয়া যায়নি। নিচে "ম্যাপে বেছে নিন" ব্যবহার করুন।</p>' : '<p class="hint">আর কোনো ফলাফল নেই।</p>'}` : !local.length ? '<p class="hint">ম্যাপে খুঁজতে কমপক্ষে ৩টি অক্ষর লিখুন</p>' : ''}
+        ${quickLocBar()}`;
+    }
+    const own = topFivePlaces().map(x => ({ p: x.p, i: x.idx }));
+    const recent = read('vira_recent', []);
+    return `${quickLocBar()}
       ${own.length ? `<h4>জনপ্রিয় জায়গা</h4>${own.map(x => placeRow(x.p, x.i, 'saved', 'choose')).join('')}` : ''}
-      ${recent.length ? `<h4>সাম্প্রতিক</h4>${recent.map((p, i) => placeRow(p, i, 'recent', 'choose')).join('')}` : ''}
-      ${q.length >= 3 ? `<h4>ম্যাপের ফলাফল</h4>${T.searching ? '<p class="hint">খোঁজা হচ্ছে…</p>' : T.results === null ? '' : T.results.length ? T.results.map((p, i) => placeRow(p, i, 'found', 'choose')).join('') : '<p class="hint">কিছু পাওয়া যায়নি। "ম্যাপে বেছে নিন" ব্যবহার করুন।</p>'}` : q ? '<p class="hint">কমপক্ষে ৩টি অক্ষর লিখুন</p>' : ''}`;
+      ${recent.length ? `<h4>সাম্প্রতিক</h4>${recent.map((p, i) => placeRow(p, i, 'recent', 'choose')).join('')}` : ''}`;
   }
   const showResults = () => { const el = $('#results'); if (el) el.innerHTML = V.tr ? V.tr(resultsHtml()) : resultsHtml(); };
   let searchT, seq = 0;
@@ -236,11 +374,11 @@
       try { res = await V.geo.search(q, area()); } catch (e) { toast(msg(e)); }
       if (n !== seq) return;
       T.results = res; T.searching = false; showResults();
-    }, 500);
+    }, 380);
   }
   V.views.search = () => {
     if (needCustAuth()) return viewCustomerAuth();
-    const box = (f, label) => `<label class="qbox ${f}"><i></i><input id="q-${f}" data-q="${f}" autocomplete="off" aria-label="${label}" placeholder="${label}" value="${esc(T.field === f && T.query ? T.query : T[f] ? T[f].name : '')}">${T[f] ? `<button type="button" data-act="clear" data-id="${f}" aria-label="মুছুন">✕</button>` : ''}</label>`;
+    const box = (f, label) => `<label class="qbox ${f}"><i></i><input id="q-${f}" data-q="${f}" autocomplete="off" aria-label="${label}" placeholder="${label}" value="${esc(T.field === f && T.query ? T.query : T[f] ? T[f].name : '')}">${T[f] ? `<button type="button" data-act="clear" data-id="${f}" aria-label="মুছুন">✕</button>` : ''}<button type="button" class="qmic" data-act="voice" data-id="${f}" aria-label="ভয়েস সার্চ">🎤</button></label>`;
     return { html: `<div class="page">${header(T.phone ? 'ফোন বুকিং' : 'আপনার যাত্রা')}<div class="qwrap">${box('pickup', 'পিকআপ কোথা থেকে?')}${box('drop', 'কোথায় যাবেন?')}</div>
       <div id="results">${resultsHtml()}</div>${T.pickup && T.drop ? '<button class="btn big pad" data-act="next">দূরত্ব ও ভাড়া দেখুন</button>' : ''}</div>` };
   };
@@ -709,7 +847,8 @@
       if (!p) return;
       setPlace('drop', p); if (T.pickup) { fromSearch = false; go('quote'); } else { T.field = 'pickup'; go('search'); }
     },
-    choose: id => { const [kind, i] = id.split(':'); const p = (kind === 'saved' ? saved() : kind === 'recent' ? read('vira_recent', []) : T.results)[i]; if (p) { setPlace(T.field, p); next(); } },
+    choose: id => { const [kind, i] = id.split(':'); const p = kind === 'hw' ? savedHomeWork()[i] : (kind === 'saved' ? saved() : kind === 'recent' ? read('vira_recent', []) : T.results)[i]; if (p) { setPlace(T.field, p); next(); } },
+    voice: id => startVoice(id || T.field),
     clear: id => { T[id] = null; T.field = id; T.query = ''; T.results = null; T.quote = null; render(); const e = $('#q-' + id); e.value = ''; e.focus(); },
     gps: async () => { const f = T.field; if (await useGps(f)) next(); },
     onmap: () => V.openPin(T.field),
